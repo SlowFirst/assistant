@@ -1,0 +1,245 @@
+// 冒烟测试：用 mock provider + 确定性抽取器，把整条链路跑一遍。
+// 覆盖：流式对话 → 落库 → 抽取 → 档案合并（自动生效/待确认/冲突替代）→ 确认/编辑/删除 → 重启后仍在。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { startServer } from '../server/index.mjs';
+import { createMockProvider } from '../core/llm/mock.mjs';
+import { openStore } from '../db/index.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const dbFile = path.join(HERE, '..', 'data', `smoke-${Date.now()}.db`);
+
+let passed = 0;
+const step = (name) => {
+  passed += 1;
+  console.log(`  ✓ ${name}`);
+};
+
+// 确定性抽取器：避免测试依赖真实模型
+const extractor = async ({ userText }) => {
+  if (userText.includes('目标改成增肌')) {
+    return [{ domain: 'goals', key: 'primary', value: '增肌', confidence: 0.9, evidence: '目标改成增肌' }];
+  }
+  if (userText.includes('减五公斤')) {
+    return [{ domain: 'goals', key: 'primary', value: '减五公斤', confidence: 0.9, evidence: '想减五公斤' }];
+  }
+  if (userText.includes('能吃一点辣')) {
+    return [{ domain: 'diet', key: 'allergies', value: '能吃一点辣了', confidence: 0.9, evidence: '我现在能吃一点辣' }];
+  }
+  if (userText.includes('辣')) {
+    return [
+      { domain: 'diet', key: 'allergies', value: '完全不能吃辣', confidence: 0.95, evidence: '我不能吃辣' },
+      { domain: 'money', key: 'weekly_budget', value: '每周 500 元', confidence: 0.6, evidence: '预算每周 500' },
+    ];
+  }
+  return [];
+};
+
+async function main() {
+  const { server, store, url } = await startServer({
+    port: 0,
+    provider: createMockProvider({ delayMs: 0 }),
+    dbFile,
+    extractor,
+  });
+
+  let conversationId;
+
+  try {
+    console.log('冒烟测试：');
+
+    const health = await get(`${url}/api/health`);
+    assert.equal(health.ok, true);
+    assert.equal(health.llm.provider, 'mock');
+    step('健康检查');
+
+    const created = await post(`${url}/api/conversations`, {});
+    conversationId = created.conversation.id;
+    assert.ok(conversationId > 0);
+    step('新建会话');
+
+    // --- 对话 + 抽取 ---
+    const first = await chat(`${url}/api/conversations/${conversationId}/chat`, '我不能吃辣，预算每周 500');
+    const text = first.events.filter((e) => e.event === 'delta').map((e) => e.data.text).join('');
+    assert.ok(text.length > 10, '应当收到流式增量');
+    assert.ok(first.events.some((e) => e.event === 'done'), '应当收到 done');
+    step(`流式对话（${first.events.length} 个事件）`);
+
+    const factsEvent = first.events.find((e) => e.event === 'facts');
+    assert.ok(factsEvent, '应当收到 facts 事件');
+    assert.equal(factsEvent.data.summary.added, 1, '高置信度事实应当自动生效');
+    assert.equal(factsEvent.data.summary.staged, 1, '低置信度事实应当进待确认');
+    step('抽取结果按置信度分流');
+
+    const { messages } = await get(`${url}/api/conversations/${conversationId}/messages`);
+    assert.equal(messages.length, 2);
+    assert.equal(messages[1].content, text);
+    step('消息落库');
+
+    // --- 档案读回 ---
+    let profile = await get(`${url}/api/profile`);
+    assert.equal(profile.facts.length, 1);
+    assert.equal(profile.facts[0].key, 'allergies');
+    assert.equal(profile.facts[0].value, '完全不能吃辣');
+    assert.equal(profile.pending.length, 1);
+    assert.equal(profile.pending[0].key, 'weekly_budget');
+    assert.equal(profile.completeness.total, 6);
+    assert.equal(profile.completeness.covered, 1, '只有 allergies 命中关键字段');
+    step(`档案读回（完成度 ${profile.completeness.covered}/${profile.completeness.total}）`);
+
+    // --- 确认待定项 ---
+    const confirmed = await post(`${url}/api/profile/facts/${profile.pending[0].id}/confirm`, {});
+    assert.equal(confirmed.profile.facts.length, 2);
+    assert.equal(confirmed.profile.pending.length, 0);
+    assert.equal(confirmed.profile.completeness.covered, 2, '预算也算关键字段');
+    step('确认待定事实');
+
+    // --- 编辑 ---
+    const allergyFact = confirmed.profile.facts.find((f) => f.key === 'allergies');
+    const edited = await patch(`${url}/api/profile/facts/${allergyFact.id}`, {
+      value: '完全不能吃辣（含花椒）',
+      confidence: 0.8,
+    });
+    assert.equal(edited.fact.value, '完全不能吃辣（含花椒）');
+    assert.equal(edited.fact.source, 'manual');
+    step('手动编辑事实');
+
+    // --- 多值字段：同主题的新说法应覆盖旧值，而不是叠加 ---
+    const second = await chat(`${url}/api/conversations/${conversationId}/chat`, '其实我现在能吃一点辣了');
+    const secondFacts = second.events.find((e) => e.event === 'facts');
+    assert.ok(secondFacts, '第二次对话也应当抽取');
+    assert.equal(secondFacts.data.summary.merged, 1, '过敏是列表字段，应当走合并/覆盖');
+
+    profile = await get(`${url}/api/profile`);
+    let current = profile.facts.find((f) => f.key === 'allergies');
+    assert.equal(current.value, '能吃一点辣了', '同主题应当覆盖');
+    step('多值字段同主题覆盖');
+
+    // --- 冲突替代：单值字段，新值置信度更高时顶掉旧值 ---
+    const third = await chat(`${url}/api/conversations/${conversationId}/chat`, '我想减五公斤');
+    const thirdFacts = third.events.find((e) => e.event === 'facts');
+    assert.equal(thirdFacts.data.summary.added, 1, '新字段应当直接生效');
+
+    profile = await get(`${url}/api/profile`);
+    const goal = profile.facts.find((f) => f.key === 'primary');
+    assert.equal(goal.value, '减五公斤');
+    await patch(`${url}/api/profile/facts/${goal.id}`, { confidence: 0.8 });
+
+    const fourth = await chat(`${url}/api/conversations/${conversationId}/chat`, '目标改成增肌');
+    const fourthFacts = fourth.events.find((e) => e.event === 'facts');
+    assert.equal(fourthFacts.data.summary.superseded, 1, '0.9 > 0.8 应当替代旧目标');
+
+    profile = await get(`${url}/api/profile`);
+    assert.equal(profile.facts.find((f) => f.key === 'primary').value, '增肌');
+    assert.ok(!profile.facts.some((f) => f.value === '减五公斤'), '旧目标应当退位');
+    step('冲突时按置信度替代');
+
+    // --- 删除 ---
+    const budget = profile.facts.find((f) => f.key === 'weekly_budget');
+    const removed = await del(`${url}/api/profile/facts/${budget.id}`);
+    assert.ok(!removed.profile.facts.some((f) => f.key === 'weekly_budget'));
+    step('删除事实');
+
+    // --- 会话标题 ---
+    const list = await get(`${url}/api/conversations`);
+    assert.equal(list.conversations[0].title, '我不能吃辣，预算每周 500');
+    step('会话标题自动生成');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+  }
+
+  // --- 重启验证 ---
+  const reopened = await openStore(dbFile);
+  try {
+    assert.equal(reopened.get('select count(*) as n from messages').n, 8, '重启后 4 轮共 8 条消息应当仍在');
+    assert.equal(reopened.get('select count(*) as n from profile_facts').n, 3, '档案事实应当仍在（含被替代的历史行，预算已删）');
+    const active = reopened.get("select value from profile_facts where status = 'active' and key = 'allergies'");
+    assert.equal(active.value, '能吃一点辣了');
+    step('重启后消息与档案都在');
+  } finally {
+    reopened.close();
+    fs.rmSync(dbFile, { force: true });
+    fs.rmSync(`${dbFile}.tmp`, { force: true });
+  }
+
+  console.log(`\n全部通过（${passed} 项检查）`);
+}
+
+main().catch((error) => {
+  console.error('\n冒烟测试失败：', error.message);
+  process.exit(1);
+});
+
+/* ---------- 小工具 ---------- */
+
+async function get(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);
+  return res.json();
+}
+
+async function post(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
+  return res.json();
+}
+
+async function patch(url, body) {
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`PATCH ${url} → ${res.status}`);
+  return res.json();
+}
+
+async function del(url) {
+  const res = await fetch(url, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`DELETE ${url} → ${res.status}`);
+  return res.json();
+}
+
+async function chat(url, content) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const events = [];
+  let buffer = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let index;
+    while ((index = buffer.indexOf('\n\n')) >= 0) {
+      const raw = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+
+      let event = 'message';
+      const data = [];
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).trim());
+      }
+      if (data.length) events.push({ event, data: JSON.parse(data.join('\n')) });
+    }
+  }
+
+  return { events, done: events.find((e) => e.event === 'done')?.data };
+}

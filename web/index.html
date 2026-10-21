@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>小助 · 个人助手</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="dot"></span>
+          <div>
+            <strong>小助</strong>
+            <small>本地个人助手</small>
+          </div>
+        </div>
+
+        <button id="new-chat" class="new-chat" type="button">+ 新对话</button>
+
+        <nav id="conversations" class="conversations" aria-label="会话列表"></nav>
+
+        <div class="sidebar-foot">
+          <span id="provider-badge" class="badge">检测中…</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <h1 id="chat-title">新对话</h1>
+          <div class="topbar-right">
+            <span id="llm-status" class="status" title="模型状态"></span>
+            <button id="profile-toggle" class="ghost" type="button" aria-controls="profile-panel">我了解到的你</button>
+          </div>
+        </header>
+
+        <div id="banner" class="banner" hidden></div>
+
+        <section id="messages" class="messages" aria-live="polite"></section>
+
+        <form id="composer" class="composer">
+          <textarea
+            id="input"
+            rows="1"
+            placeholder="说点什么，或者从「你平时几点睡」这种问题开始…"
+            maxlength="4000"
+          ></textarea>
+          <button id="send" type="submit">发送</button>
+        </form>
+        <div class="hint">
+          <span>Enter 发送 · Shift+Enter 换行</span>
+          <span id="db-stat"></span>
+        </div>
+      </main>
+
+      <aside class="profile" id="profile-panel" aria-label="我了解到的你">
+        <div class="profile-head">
+          <h2>我了解到的你</h2>
+          <button id="profile-close" class="icon" type="button" title="收起">×</button>
+        </div>
+
+        <div class="progress" title="档案完成度">
+          <div class="progress-bar" id="profile-bar"></div>
+        </div>
+        <p class="progress-text" id="profile-progress">读取中…</p>
+
+        <div id="profile-pending"></div>
+        <div id="profile-facts" class="facts"></div>
+        <p class="profile-empty" id="profile-empty" hidden>
+          还没记住什么。聊聊你的作息、忌口、想改善什么，我会边聊边记。
+        </p>
+      </aside>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

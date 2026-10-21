@@ -1,1 +1,197 @@
-# assistant
+# 小助 · 个人助手
+
+本地优先的个人助手：先通过对话了解你（作息、饮食、运动、消费观、健康），再基于记忆给可执行的生活建议。
+
+设计文档：[`docs/PLAN.md`](docs/PLAN.md)（三层记忆模型、建议生成管线、成本核算）
+
+---
+
+## 当前进度：P0 + P1
+
+**P0（已完成）**
+
+- 本地 HTTP 服务 + 浏览器界面，零框架依赖（只用 `node:http`）
+- 会话与消息持久化：SQLite（官方 wasm 构建），单文件落在 `data/assistant.db`，重启不丢
+- 流式对话：SSE 增量输出，中途断开会被记录
+- Provider 抽象：`ollama`（真模型）/ `mock`（假模型，用于无模型环境）
+- 会话列表、自动标题、删除会话
+
+**P1（已完成）**
+
+- 抽取管线：每轮对话后把"关于用户的稳定事实"抽成结构化 JSON（`core/extract.mjs`）
+- 合并策略：高置信度自动生效，低置信度进「待确认」，与旧值冲突时按置信度决定替代还是询问
+- 档案面板：右侧「我了解到的你」，显示完成度、字段来源（可溯源到原话）、支持编辑/删除/确认
+- 每条事实带 `evidence`（用户原话片段），改过的记 `source=manual`
+
+**尚未实现（P2）**
+
+- 检索层（FTS5 / 向量）
+- 跑步 / 出行 / 饮食三个建议器
+- 建议卡片与反馈闭环
+- 冷启动引导脚本、鉴权、加密、手机端
+
+## P1 怎么用
+
+1. `npm start` 打开界面，随便聊几句，例如：「我一般一点睡八点起」「我不能吃辣」「每周大概能空两个晚上」。
+2. 右侧面板会逐条出现卡片，底下有完成度（6 项关键信息齐了才算"能开口给建议"）。
+3. 低置信度的条目在黄色「需要你确认」区，点确认才生效；点字段可以改，也可以删。
+4. 卡片左下角显示依据的原话，鼠标悬停能看到完整句子。
+
+---
+
+## 快速开始
+
+```powershell
+npm install
+npm run doctor     # 检查 Node、数据库、Ollama 与模型是否就绪
+npm start          # 打开 http://127.0.0.1:8787
+```
+
+没有装 Ollama 也想先看界面：
+
+```powershell
+$env:ASSISTANT_LLM='mock'; npm start
+```
+
+## 接真实模型
+
+两条路，按你的网络环境选。**实测**：本机拉 Ollama 的模型只有约 137 KB/s（940MB 要两小时），而 ModelScope 有 4.3 MB/s，所以当前用的是第二条。
+
+### A. llama.cpp + ModelScope GGUF（当前使用，推荐）
+
+```powershell
+# 1. 模型（约 1GB，几分钟下完）
+curl.exe -L -C - -o C:\Users\zcf\models\qwen2.5-1.5b-instruct-q4_k_m.gguf `
+  https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/qwen2.5-1.5b-instruct-q4_k_m.gguf
+
+# 2. 运行时（22MB，纯绿色，解压即用）
+curl.exe -L -o llama-cpu.zip https://github.com/ggml-org/llama.cpp/releases/download/b11796/llama-b11796-bin-win-cpu-x64.zip
+Expand-Archive llama-cpu.zip -DestinationPath C:\Users\zcf\Downloads\llama\bin
+
+# 3. 起模型服务（OpenAI 兼容，监听 11435）
+powershell -File scripts\start-model.ps1
+
+# 4. 另开一个终端起应用
+$env:ASSISTANT_LLM='openai'
+$env:ASSISTANT_OPENAI_BASE='http://127.0.0.1:11435/v1'
+$env:ASSISTANT_MODEL='qwen2.5-1.5b-instruct'
+npm start
+```
+
+整条链路不写注册表、不装服务，模型文件放哪都行（改 `start-model.ps1` 的 `-Model` 即可）。
+
+### B. Ollama
+
+```powershell
+# 安装： https://ollama.com/download  然后
+ollama pull qwen2.5:1.5b-instruct
+$env:ASSISTANT_LLM='ollama'; npm start
+```
+
+网络好时 Ollama 更省事（自动管理模型、提供 GUI）；网络差就换 A。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `ASSISTANT_LLM` | `ollama` | `ollama` / `openai` / `mock` |
+| `ASSISTANT_OPENAI_BASE` | `http://127.0.0.1:11435/v1` | OpenAI 兼容端点（llama.cpp / DeepSeek / vLLM 都行） |
+| `ASSISTANT_API_KEY` | 空 | 用云端 OpenAI 兼容服务时填 |
+| `ASSISTANT_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | 对话模型 |
+| `ASSISTANT_EXTRACT_MODEL` | 同对话模型 | 抽取模型（建议单独指 3B，更准） |
+| `ASSISTANT_EXTRACT_BASE` | 同 `ASSISTANT_OPENAI_BASE` | 抽取走另一个端点（如 3B 跑在 11436） |
+| `ASSISTANT_EXTRACT_PASSES` | `2` | 抽取轮数，取并集；设 `1` 关闭（快一倍但会漏） |
+| `ASSISTANT_EXTRACT` | 开 | 设为 `off` 关闭自动抽取 |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama 地址 |
+| `PORT` / `HOST` | `8787` / `127.0.0.1` | 服务监听；默认只本机可访问 |
+| `ASSISTANT_DB` | `data/assistant.db` | 数据库文件 |
+
+---
+
+## 抽取质量实测（CPU）
+
+`npm run eval:extract` 用 5 段真实语气的对话做回归。两个模型各跑两轮：
+
+| 能力 | Qwen2.5-1.5B | Qwen2.5-3B |
+|---|---|---|
+| 作息 / 运动 / 过敏 / 口味 | 稳定命中 | 稳定命中 |
+| 临时状态（「这两天胃不舒服」） | **会记成事实**（50%，进待确认） | 正确返回空 |
+| 「想减五公斤」归类 | 正确 → `goals.primary` | 一律归 `diet.diet_goal`（已加归一规则修正） |
+| 多余噪音（把「不想节食」记成次要目标） | 有 | 几乎没有 |
+| 两轮结果一致性 | 有波动 | 两轮完全一致 |
+| 单次抽取耗时 | 1.5–3 s | 2.3–7 s |
+
+**结论：抽取用 3B，对话用 1.5B。** 抽取在 `done` 之后才跑，慢几秒不影响体验；对话要的是首字快。
+
+不加硬校验时，1.5B 的原始输出大约只有 3/5 可用。因此这些校验是必需品，不是优化：
+
+| 校验 | 拦住的真实错误 |
+|---|---|
+| `key` 属于该 domain 的白名单 | 作息被塞进 `goals.work_schedule` |
+| `evidence` 必须出自用户原话 | 编造「过敏 = 无」、把助手问句当事实 |
+| 抽取上下文不含助手发言 | 助手问「几点下班」被抽成用户目标 |
+| 临时状态降置信度 | 「这两天胃不舒服」变成长期健康事实 |
+| 多值字段合并 + 同主题覆盖 | 「花生过敏」被当成与「不能吃辣」冲突 |
+| 字段级取值校验 | 「不喜欢节食」被记成外食频率 |
+| 结果目标归一 | 3B 把减重归到 `diet.diet_goal`，完成度永远差一项 |
+
+已知剩余弱点：**召回不稳**（同样一句话，偶尔漏抽作息或目标）。已经用「两次抽取取并集」缓解：
+
+| 配置（3B，每样例重复 10 次） | 完全正确率 | A 样例耗时 | 多余条目 |
+|---|---|---|---|
+| 单轮 | 48/50（96%） | 5.3 s | 1 |
+| **两轮并集（默认）** | **50/50（100%）** | 10.3 s | 2 |
+| 两轮并集 + 单轮降级 | 50/50（100%） | 10.3 s | 2（全部进待确认） |
+
+并集的规则：两轮都抽到且一致 → 置信度 +0.05；两轮说法不同 → 取更确信的但压到 0.7；只在一轮出现 → 压到 0.7（当作"可能是采样编的"，等用户确认）。
+
+**仍会漏的情况**：一句话里塞太多信息时（例如把作息、运动、目标、过敏写进同一段），模型会只抽一部分。解决办法是让抽取按句子分段做，或引导用户一次说一件事。
+
+## 目录结构
+
+```
+server/index.mjs      HTTP 服务、路由、SSE
+core/chat.mjs         一轮对话的编排：落库 → 拼上下文 → 流式产出 → 落库
+core/extract.mjs      从对话抽结构化事实（提示词 + 容错解析）
+core/memory.mjs       档案合并：自动生效 / 待确认 / 冲突替代，读写与完成度
+core/prompt.mjs       系统提示词（会把已知档案拼进去）
+core/llm/             provider 抽象（ollama / openai 兼容 / mock）与错误翻译
+db/index.mjs          SQLite 封装：迁移、查询、整库原子落盘
+db/migrations/        SQL 迁移，按文件名版本号顺序执行
+web/app.js            聊天界面与 SSE 消费
+web/profile.js        「我了解到的你」面板：编辑/删除/确认
+scripts/doctor.mjs    环境体检
+scripts/smoke.mjs     端到端冒烟（13 项检查，不需要模型）
+scripts/extract-eval.mjs  抽取质量评估（5 段真实语气对话）
+scripts/start-model.ps1   启动 llama.cpp 本地模型服务
+```
+
+## API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/health` | 服务、模型、数据库状态 |
+| GET | `/api/conversations` | 会话列表 |
+| POST | `/api/conversations` | 新建会话 |
+| DELETE | `/api/conversations/:id` | 删除会话及其消息 |
+| GET | `/api/conversations/:id/messages` | 会话历史 |
+| POST | `/api/conversations/:id/chat` | 流式对话（SSE：`start` / `delta` / `done` / `facts` / `error`） |
+| GET | `/api/profile` | 档案：活跃事实 + 待确认 + 完成度 |
+| POST | `/api/profile/facts/:id/confirm` | 确认一条待定事实 |
+| POST | `/api/profile/facts/:id/reject` | 忽略一条待定事实 |
+| PATCH | `/api/profile/facts/:id` | 修改事实（值 / 置信度） |
+| DELETE | `/api/profile/facts/:id` | 删除事实 |
+
+---
+
+## 数据与隐私
+
+- 全部数据在 `data/assistant.db` 单个文件里，不上传任何地方；模型推理在本机 Ollama 完成。
+- 服务默认只监听 `127.0.0.1`，同局域网其他设备访问不到。P2.5 做手机端时会加访问令牌。
+- `data/*.db` 已忽略，不会进 git。备份就是复制这个文件。
+
+## 已知限制
+
+- 每次写入会把整库导出落盘（wasm 方案的限制）。单用户量级无感，数据到几十万行再换原生驱动。
+- Node 18 可用；升到 20+ 能少一层 wasm 依赖（`node:sqlite`），但不是必须。
+- 没有鉴权、没有限流：只在本机跑，别对公网暴露端口。
