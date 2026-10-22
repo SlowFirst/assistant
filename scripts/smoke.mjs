@@ -235,7 +235,7 @@ async function main() {
   console.log(`\n全部通过（${passed} 项检查）`);
 }
 
-/** 复读守卫：用一个只会重复同一句话的 stub provider，验证 检测 → 重生成 → 替换 的整条链路。 */
+/** 复读守卫：用 stub provider 按剧本出牌，覆盖"重复上一条"和"搬来更早的旧回答"两种情况。 */
 async function testRepeatGuard() {
   const guardDb = path.join(HERE, '..', 'data', `smoke-guard-${Date.now()}.db`);
 
@@ -244,9 +244,14 @@ async function testRepeatGuard() {
   seed.save();
   seed.close();
 
-  const repeated =
+  const oldAnswer =
     '了解了，你打算喝一盒酸奶，然后做轻运动。酸奶富含蛋白质和钙，对健康有益。轻运动方面，你可以尝试散步或瑜伽，这两种运动对身体有很好的好处。';
+  const otherAnswer = '泡脚的时候可以顺便拉伸小腿，水温别超过四十五度，十分钟左右就够。';
   const regenerated = '换个说法：傍晚散步二十分钟，比躺着刷手机更容易睡着，也不需要换衣服出门跑步。';
+
+  // 剧本：旧回答 → 旧回答（重复上一条）→ 新回答 → 旧回答（搬来更早的那条）
+  const script = [oldAnswer, oldAnswer, otherAnswer, oldAnswer];
+  let turn = 0;
 
   const stub = {
     name: 'stub',
@@ -255,7 +260,8 @@ async function testRepeatGuard() {
       return { ok: true, models: ['stub'] };
     },
     async *stream() {
-      yield repeated;
+      yield script[Math.min(turn, script.length - 1)];
+      turn += 1;
     },
     async complete() {
       return regenerated;
@@ -278,13 +284,21 @@ async function testRepeatGuard() {
     assert.ok(!first.events.some((e) => e.event === 'replace'), '第一条不该触发重生成');
 
     const second = await chat(`${url}/api/conversations/${id}/chat`, '第二个问题');
-    const replace = second.events.find((e) => e.event === 'replace');
-    assert.ok(replace, '复读时应当收到 replace 事件');
-    assert.equal(replace.data.text, regenerated);
+    const secondReplace = second.events.find((e) => e.event === 'replace');
+    assert.ok(secondReplace, '重复上一条时应当收到 replace');
+    assert.equal(secondReplace.data.text, regenerated);
+    step('复读检测：重复上一条');
+
+    const third = await chat(`${url}/api/conversations/${id}/chat`, '第三个问题');
+    assert.ok(!third.events.some((e) => e.event === 'replace'), '新内容是正常回答，不该重生成');
+
+    const fourth = await chat(`${url}/api/conversations/${id}/chat`, '第四个问题');
+    const fourthReplace = fourth.events.find((e) => e.event === 'replace');
+    assert.ok(fourthReplace, '把更早的旧回答搬过来时也应当收到 replace');
 
     const { messages } = await get(`${url}/api/conversations/${id}/messages`);
     assert.equal(messages.at(-1).content, regenerated, '库里应当保存重生成后的内容');
-    step('复读检测与重生成');
+    step('复读检测：搬来更早的旧回答');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();

@@ -7,6 +7,14 @@ export function createOpenAiProvider({ baseUrl = DEFAULT_BASE, model = DEFAULT_M
   const headers = { 'content-type': 'application/json' };
   if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 
+  // 只有本机 llama.cpp 才认 cache_prompt；云端 API 传未知字段可能直接 400
+  let isLocalEndpoint = false;
+  try {
+    isLocalEndpoint = ['127.0.0.1', 'localhost', '::1'].includes(new URL(baseUrl).hostname);
+  } catch {
+    isLocalEndpoint = false;
+  }
+
   return {
     name: 'openai',
     model,
@@ -41,6 +49,9 @@ export function createOpenAiProvider({ baseUrl = DEFAULT_BASE, model = DEFAULT_M
           // 小模型容易整段复读自己上一条回答，压一下重复倾向
           repeat_penalty: 1.08,
           presence_penalty: 0.3,
+          // 本地 llama.cpp：复用 prompt 前缀的 KV 缓存会出现"复读更早那轮回答"，
+          // 关掉复用（多花一点 prefill 时间，换正确性）。云端 API 不认这个字段，所以只对本机加。
+          ...(isLocalEndpoint ? { cache_prompt: false } : {}),
         }),
         signal,
       });

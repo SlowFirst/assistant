@@ -95,20 +95,26 @@ export async function runChatTurn({ store, provider, userId, conversationId, con
     failure = error;
   }
 
-  // 小模型偶尔整段复读上一条回答（同长度、逐字相同）。检测到就重生成一次。
+  // 小模型会把更早某轮的回答整段搬过来（不只是上一条）。比对最近 6 条，命中就重生成一次。
   let regenerated = false;
   if (!failure && !signal?.aborted && text.length > 40 && provider.name !== 'mock' && typeof provider.complete === 'function') {
-    const previous = store.get(
-      "select content from messages where conversation_id = ? and role = 'assistant' order by id desc limit 1",
+    const recent = store.all(
+      "select content from messages where conversation_id = ? and role = 'assistant' order by id desc limit 6",
       [conversationId],
     );
 
-    if (previous && similarity(previous.content, text) >= 0.85) {
+    const worst = recent.reduce((max, row) => Math.max(max, similarity(row.content, text)), 0);
+
+    if (worst >= 0.85) {
       try {
         const retry = await provider.complete(
           [
             ...llmMessages,
-            { role: 'system', content: '你刚才那段回复和上一条几乎一模一样。请完全换一个说法，给出新的信息，不要再复述。' },
+            {
+              role: 'system',
+              content:
+                '你刚才那段回复和之前说过的内容几乎一样（可能是把旧回答搬了过来）。请针对用户这次的新问题作答，给出新的、具体的信息，不要复述之前的任何一条回复。',
+            },
           ],
           { json: false, temperature: 0.9 },
         );
