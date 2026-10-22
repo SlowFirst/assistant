@@ -47,7 +47,7 @@ foreach ($svc in $services) {
   }
 
   $args = @('-m', $svc.model, '--host', '127.0.0.1', '--port', $svc.port,
-            '-c', '4096', '-t', $Threads, '-ngl', '0', '--no-webui')
+            '-c', '4096', '-t', $Threads, '-ngl', '0', '-np', '1', '--no-webui')
   $proc = Start-Process -FilePath $LlamaBin -ArgumentList $args -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $logDir ($svc.name + '.log')) `
     -RedirectStandardError  (Join-Path $logDir ($svc.name + '.err.log'))

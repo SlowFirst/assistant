@@ -403,3 +403,52 @@ body {
 }
 
 body.profile-hidden .profile { display: none; }
+
+/* ---------- 登录页 ---------- */
+.login-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 20px;
+}
+
+.login-card {
+  width: min(420px, 100%);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 28px;
+}
+
+.login-card h1 { margin: 0 0 4px; font-size: 22px; }
+.login-hint { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+
+.login-form { display: flex; flex-direction: column; gap: 8px; }
+.login-form label { font-size: 12.5px; color: var(--muted); }
+.login-form input {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.login-form input:focus { outline: none; border-color: var(--accent); }
+.login-form button {
+  margin-top: 6px;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+.login-form button:disabled { opacity: 0.6; cursor: default; }
+
+.login-error { color: var(--danger); font-size: 13px; margin: 12px 0 0; }
+.login-foot { color: var(--muted); font-size: 11.5px; line-height: 1.7; margin: 18px 0 0; }
+.login-foot code { background: var(--panel); padding: 1px 5px; border-radius: 5px; }
+
+.user-name { color: var(--muted); font-size: 12px; }

@@ -43,8 +43,9 @@
 
 ```powershell
 npm install
-npm run doctor     # 检查 Node、数据库、Ollama 与模型是否就绪
-npm start          # 打开 http://127.0.0.1:8787
+npm run doctor                                   # 检查 Node、数据库、模型是否就绪
+npm run user:create -- --name 你的名字            # 生成访问令牌（只显示一次，先记下来）
+npm start                                        # 打开 http://127.0.0.1:8787，用令牌登录
 ```
 
 没有装 Ollama 也想先看界面：
@@ -52,6 +53,30 @@ npm start          # 打开 http://127.0.0.1:8787
 ```powershell
 $env:ASSISTANT_LLM='mock'; npm start
 ```
+
+## 登录与访问令牌
+
+服务不再匿名开放：除了 `/api/health` 和静态页，所有接口都要求令牌。
+
+- 令牌用 `npm run user:create` 生成，**只在终端显示一次**，库里只存 sha256 哈希；
+- 登录页（`/login.html`）粘贴令牌后换成 HttpOnly cookie，30 天有效；
+- 登录失败每分钟限 5 次，防暴力猜；
+- 丢失令牌：`npm run user:create -- --rotate` 换一个（旧的立即失效）。
+
+**顺序很重要**：`user:create` 要在服务停止时执行，否则服务内存里的库会把文件覆盖，刚生成的令牌会丢。
+
+### 让同一个局域网的手机/平板访问
+
+```powershell
+$env:HOST='0.0.0.0'; npm start
+# 然后用 http://<本机局域网IP>:8787 打开，登录页同样填那串令牌
+```
+
+需要放行 Windows 防火墙的 8787 端口。**不要做公网端口映射**：这是明文 http，且健康数据敏感。跨网络访问请用 Tailscale 组网。
+
+### 数据归属
+
+`conversations` 和 `profile_facts` 都带 `user_id`，所有查询按用户隔离。当前只有一个账号（B+ 阶段），但表结构和代码已经是多用户的——开注册时只需加用户管理界面，不用改表。
 
 ## 接真实模型
 
@@ -150,26 +175,34 @@ $env:ASSISTANT_LLM='ollama'; npm start
 ## 目录结构
 
 ```
-server/index.mjs      HTTP 服务、路由、SSE
+server/index.mjs      HTTP 服务、路由、SSE、鉴权中间件
 core/chat.mjs         一轮对话的编排：落库 → 拼上下文 → 流式产出 → 落库
 core/extract.mjs      从对话抽结构化事实（提示词 + 容错解析）
 core/memory.mjs       档案合并：自动生效 / 待确认 / 冲突替代，读写与完成度
+core/auth.mjs         令牌哈希、用户查询、登录限速
 core/prompt.mjs       系统提示词（会把已知档案拼进去）
 core/llm/             provider 抽象（ollama / openai 兼容 / mock）与错误翻译
 db/index.mjs          SQLite 封装：迁移、查询、整库原子落盘
 db/migrations/        SQL 迁移，按文件名版本号顺序执行
 web/app.js            聊天界面与 SSE 消费
 web/profile.js        「我了解到的你」面板：编辑/删除/确认
+web/login.html/js     登录页
 scripts/doctor.mjs    环境体检
-scripts/smoke.mjs     端到端冒烟（13 项检查，不需要模型）
+scripts/smoke.mjs     端到端冒烟（17 项检查，含鉴权与隔离）
 scripts/extract-eval.mjs  抽取质量评估（5 段真实语气对话）
-scripts/start-model.ps1   启动 llama.cpp 本地模型服务
+scripts/start-all.ps1     一键起两个模型 + 应用
+scripts/create-user.mjs   生成/轮换访问令牌
 ```
 
 ## API
 
+除 `/api/health` 与登录相关接口外，全部需要登录（`Authorization: Bearer <token>` 或 `assistant_token` cookie）。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| POST | `/api/login` | 用令牌换 cookie |
+| POST | `/api/logout` | 清除 cookie |
+| GET | `/api/me` | 当前用户 |
 | GET | `/api/health` | 服务、模型、数据库状态 |
 | GET | `/api/conversations` | 会话列表 |
 | POST | `/api/conversations` | 新建会话 |
@@ -186,12 +219,16 @@ scripts/start-model.ps1   启动 llama.cpp 本地模型服务
 
 ## 数据与隐私
 
-- 全部数据在 `data/assistant.db` 单个文件里，不上传任何地方；模型推理在本机 Ollama 完成。
-- 服务默认只监听 `127.0.0.1`，同局域网其他设备访问不到。P2.5 做手机端时会加访问令牌。
+- 全部数据在 `data/assistant.db` 单个文件里，不上传任何地方；模型推理在本机 llama.cpp / Ollama 完成。
+- 服务默认只监听 `127.0.0.1`；改成 `0.0.0.0` 供局域网访问时，务必确认令牌已设置。
+- 令牌只存 sha256 哈希，cookie 是 HttpOnly；登录失败每分钟限 5 次。
 - `data/*.db` 已忽略，不会进 git。备份就是复制这个文件。
 
 ## 已知限制
 
+- **只有一个账号**：表结构已按多用户设计（`user_id` 隔离），但没有注册/用户管理界面。
+- 明文 http：局域网内可被嗅探，跨网络请用 Tailscale，不要做公网端口映射。
+
 - 每次写入会把整库导出落盘（wasm 方案的限制）。单用户量级无感，数据到几十万行再换原生驱动。
 - Node 18 可用；升到 20+ 能少一层 wasm 依赖（`node:sqlite`），但不是必须。
-- 没有鉴权、没有限流：只在本机跑，别对公网暴露端口。
+- 对话模型仍是 1.5B：质量够用但会偶尔跑偏，P2 建议器上线前建议换 3B 或 API。

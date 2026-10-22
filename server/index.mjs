@@ -8,8 +8,16 @@ import { openStore } from '../db/index.mjs';
 import { createProvider, describeError } from '../core/llm/index.mjs';
 import { createOllamaProvider } from '../core/llm/ollama.mjs';
 import { createOpenAiProvider } from '../core/llm/openai.mjs';
-import { listConversations, createConversation, getMessages, runChatTurn } from '../core/chat.mjs';
+import { listConversations, createConversation, getMessages, runChatTurn, findConversation } from '../core/chat.mjs';
 import { createLlmExtractor } from '../core/extract.mjs';
+import {
+  findUserByToken,
+  isConfigured,
+  touchUser,
+  tooManyAttempts,
+  recordAttempt,
+  clearAttempts,
+} from '../core/auth.mjs';
 import {
   mergeFacts,
   snapshot,
@@ -58,52 +66,84 @@ async function handleApi(req, res, { store, provider, extractor, pathname }) {
     const llm = await provider.available();
     return sendJson(res, 200, {
       ok: true,
+      auth: { configured: isConfigured(store) },
       llm: { provider: provider.name, model: provider.model, ...llm },
-      db: {
-        file: DATA_FILE,
-        conversations: store.get('select count(*) as n from conversations').n,
-        messages: store.get('select count(*) as n from messages').n,
-      },
     });
   }
 
+  if (req.method === 'POST' && pathname === '/api/login') {
+    const ip = clientIp(req);
+    if (tooManyAttempts(ip)) return sendJson(res, 429, { error: '尝试太频繁，请一分钟后再试' });
+
+    const body = await readJson(req);
+    const token = String(body.token ?? '').trim();
+    const user = token ? findUserByToken(store, token) : null;
+
+    if (!user) {
+      recordAttempt(ip);
+      return sendJson(res, 401, { error: '令牌无效' });
+    }
+
+    clearAttempts(ip);
+    touchUser(store, user.id);
+    res.setHeader('set-cookie', cookieFor(token));
+    return sendJson(res, 200, { user });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/logout') {
+    res.setHeader('set-cookie', 'assistant_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // 其余接口一律要求登录
+  const user = requireUser(req, store);
+  if (!user) return sendJson(res, 401, { error: '未登录', code: 'unauthorized' });
+
+  if (req.method === 'GET' && pathname === '/api/me') {
+    return sendJson(res, 200, { user });
+  }
+
   if (req.method === 'GET' && pathname === '/api/conversations') {
-    return sendJson(res, 200, { conversations: listConversations(store) });
+    return sendJson(res, 200, { conversations: listConversations(store, user.id) });
   }
 
   if (req.method === 'POST' && pathname === '/api/conversations') {
     const body = await readJson(req);
-    return sendJson(res, 201, { conversation: createConversation(store, body.title?.trim() || '新对话') });
+    return sendJson(res, 201, { conversation: createConversation(store, user.id, body.title?.trim() || '新对话') });
   }
 
   const messagesMatch = pathname.match(/^\/api\/conversations\/(\d+)\/messages$/);
   if (req.method === 'GET' && messagesMatch) {
     const id = Number(messagesMatch[1]);
-    if (!store.get('select id from conversations where id = ?', [id])) {
-      return sendJson(res, 404, { error: '会话不存在' });
-    }
-    return sendJson(res, 200, { messages: getMessages(store, id) });
+    const messages = getMessages(store, user.id, id);
+    if (!messages) return sendJson(res, 404, { error: '会话不存在' });
+    return sendJson(res, 200, { messages });
   }
 
   const conversationMatch = pathname.match(/^\/api\/conversations\/(\d+)$/);
   if (req.method === 'DELETE' && conversationMatch) {
     const id = Number(conversationMatch[1]);
-    if (!store.get('select id from conversations where id = ?', [id])) {
-      return sendJson(res, 404, { error: '会话不存在' });
-    }
+    if (!findConversation(store, user.id, id)) return sendJson(res, 404, { error: '会话不存在' });
+
     store.run('delete from messages where conversation_id = ?', [id]);
-    store.run('delete from conversations where id = ?', [id]);
+    store.run('delete from conversations where id = ? and user_id = ?', [id, user.id]);
     store.save();
     return sendJson(res, 200, { ok: true });
   }
 
   const chatMatch = pathname.match(/^\/api\/conversations\/(\d+)\/chat$/);
   if (req.method === 'POST' && chatMatch) {
-    return handleChat(req, res, { store, provider, extractor, conversationId: Number(chatMatch[1]) });
+    return handleChat(req, res, {
+      store,
+      provider,
+      extractor,
+      userId: user.id,
+      conversationId: Number(chatMatch[1]),
+    });
   }
 
   if (req.method === 'GET' && pathname === '/api/profile') {
-    return sendJson(res, 200, snapshot(store));
+    return sendJson(res, 200, snapshot(store, user.id));
   }
 
   const factMatch = pathname.match(/^\/api\/profile\/facts\/(\d+)(?:\/(confirm|reject))?$/);
@@ -112,39 +152,74 @@ async function handleApi(req, res, { store, provider, extractor, pathname }) {
     const action = factMatch[2];
 
     if (req.method === 'POST' && action === 'confirm') {
-      const fact = confirmFact(store, id);
+      const fact = confirmFact(store, user.id, id);
       if (!fact) return sendJson(res, 404, { error: '事实不存在' });
-      return sendJson(res, 200, { fact, profile: snapshot(store) });
+      return sendJson(res, 200, { fact, profile: snapshot(store, user.id) });
     }
 
     if (req.method === 'POST' && action === 'reject') {
-      rejectFact(store, id);
-      return sendJson(res, 200, { profile: snapshot(store) });
+      if (!rejectFact(store, user.id, id)) return sendJson(res, 404, { error: '事实不存在' });
+      return sendJson(res, 200, { profile: snapshot(store, user.id) });
     }
 
     if (req.method === 'PATCH' && !action) {
       const body = await readJson(req);
-      const fact = updateFact(store, id, { value: body.value, confidence: body.confidence });
+      const fact = updateFact(store, user.id, id, { value: body.value, confidence: body.confidence });
       if (!fact) return sendJson(res, 404, { error: '事实不存在' });
-      return sendJson(res, 200, { fact, profile: snapshot(store) });
+      return sendJson(res, 200, { fact, profile: snapshot(store, user.id) });
     }
 
     if (req.method === 'DELETE' && !action) {
-      deleteFact(store, id);
-      return sendJson(res, 200, { profile: snapshot(store) });
+      if (!deleteFact(store, user.id, id)) return sendJson(res, 404, { error: '事实不存在' });
+      return sendJson(res, 200, { profile: snapshot(store, user.id) });
     }
   }
 
   return sendJson(res, 404, { error: `没有这个接口：${req.method} ${pathname}` });
 }
 
-async function handleChat(req, res, { store, provider, extractor, conversationId }) {
+/* ---------- 鉴权小工具 ---------- */
+
+function parseCookies(req) {
+  const raw = req.headers.cookie;
+  if (!raw) return {};
+  const out = {};
+  for (const part of raw.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return out;
+}
+
+function tokenFromRequest(req) {
+  const header = req.headers.authorization ?? '';
+  if (header.toLowerCase().startsWith('bearer ')) return header.slice(7).trim();
+  return parseCookies(req).assistant_token ?? '';
+}
+
+function requireUser(req, store) {
+  const token = tokenFromRequest(req);
+  return token ? findUserByToken(store, token) : null;
+}
+
+function cookieFor(token) {
+  // 局域网 http 场景不加 Secure；换到 https 时应补上
+  return `assistant_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`;
+}
+
+function clientIp(req) {
+  return req.socket?.remoteAddress ?? 'unknown';
+}
+
+
+async function handleChat(req, res, { store, provider, extractor, userId, conversationId }) {
   const body = await readJson(req);
   const content = String(body.content ?? '').trim();
 
   if (!content) return sendJson(res, 400, { error: 'content 不能为空' });
   if (content.length > 4000) return sendJson(res, 400, { error: '单条消息上限 4000 字' });
-  if (!store.get('select id from conversations where id = ?', [conversationId])) {
+  if (!findConversation(store, userId, conversationId)) {
     return sendJson(res, 404, { error: '会话不存在' });
   }
 
@@ -171,6 +246,7 @@ async function handleChat(req, res, { store, provider, extractor, conversationId
     const result = await runChatTurn({
       store,
       provider,
+      userId,
       conversationId,
       content,
       signal: controller.signal,
@@ -194,11 +270,11 @@ async function handleChat(req, res, { store, provider, extractor, conversationId
         const facts = await extractor({
           userText: content,
           assistantText: result.text,
-          existing: activeFactsForPrompt(store),
+          existing: activeFactsForPrompt(store, userId),
         });
 
         if (facts.length) {
-          const summary = mergeFacts(store, facts);
+          const summary = mergeFacts(store, userId, facts);
           send('facts', {
             summary: {
               added: summary.added.length,
@@ -207,7 +283,7 @@ async function handleChat(req, res, { store, provider, extractor, conversationId
               superseded: summary.superseded.length,
               merged: summary.merged.length,
             },
-            profile: snapshot(store),
+            profile: snapshot(store, userId),
           });
         }
       } catch (error) {
@@ -306,10 +382,20 @@ export async function startServer({
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const { url, provider, store, extractor } = await startServer();
-  console.log(`小助 P0 已启动: ${url}`);
+  console.log(`小助已启动: ${url}`);
   console.log(`provider: ${provider.name} / ${provider.model}`);
   console.log(`抽取:     ${extractor ? (provider.name === 'mock' ? 'mock 关键词（仅演示）' : process.env.ASSISTANT_EXTRACT_MODEL || 'qwen2.5:1.5b-instruct') : '已关闭'}`);
   console.log(`数据库:   ${DATA_FILE}（${store.get('select count(*) as n from messages').n} 条消息）`);
+
+  const user = store.get('select id, name from users order by id limit 1');
+  if (!isConfigured(store)) {
+    console.log('');
+    console.log('⚠ 还没有设置访问令牌，所有 API 都会返回 401。');
+    console.log('  运行： npm run user:create -- --name 你的名字');
+    console.log('  然后把打印出来的令牌填到登录页。');
+  } else {
+    console.log(`登录：    用户 ${user?.name ?? '?'}（未设置令牌时用 npm run user:create）`);
+  }
 
   const shutdown = () => {
     store.close();

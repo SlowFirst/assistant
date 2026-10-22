@@ -14,6 +14,8 @@ const el = {
   banner: $('banner'),
   dbStat: $('db-stat'),
   newChat: $('new-chat'),
+  user: $('user-name'),
+  logout: $('logout'),
 };
 
 const state = {
@@ -22,6 +24,7 @@ const state = {
   streaming: false,
   health: null,
   seq: 0,
+  user: null,
 };
 
 const profile = initProfile();
@@ -31,6 +34,7 @@ init();
 
 async function init() {
   await refreshHealth();
+  await loadMe();
   await loadConversations();
   await profile.refresh();
 
@@ -40,6 +44,16 @@ async function init() {
   else await newConversation();
 }
 
+async function loadMe() {
+  try {
+    const { user } = await api('/api/me');
+    state.user = user;
+    el.user.textContent = user?.name ? `${user.name}` : '';
+  } catch {
+    /* 未登录时 api() 已经跳转 */
+  }
+}
+
 async function refreshHealth() {
   try {
     const health = await api('/api/health');
@@ -47,9 +61,11 @@ async function refreshHealth() {
     const { provider, model, ok, models } = health.llm;
 
     el.badge.textContent = `${provider} · ${model}`;
-    el.dbStat.textContent = `${health.db.messages} 条消息`;
 
-    if (ok) {
+    if (!health.auth?.configured) {
+      el.banner.hidden = false;
+      el.banner.textContent = '还没有设置访问令牌：在电脑上运行 npm run user:create，然后用打印出的令牌登录。';
+    } else if (ok) {
       el.status.className = 'status ok';
       el.status.textContent = '模型就绪';
       el.banner.hidden = true;
@@ -58,7 +74,7 @@ async function refreshHealth() {
       el.status.textContent = '模型未连接';
       el.banner.hidden = false;
       el.banner.textContent =
-        `连不上 Ollama（${provider}）。先运行 ollama serve，或用 ASSISTANT_LLM=mock 启动；` +
+        `连不上模型服务（${provider}）。先运行 scripts\\start-all.ps1 起模型，或用 ASSISTANT_LLM=mock 启动；` +
         (models?.length ? `已安装模型：${models.join('、')}` : '当前没有可用模型。');
     }
   } catch (error) {
@@ -72,6 +88,8 @@ async function loadConversations() {
   const { conversations } = await api('/api/conversations');
   state.conversations = conversations;
   renderConversations();
+  const total = conversations.reduce((sum, c) => sum + (c.message_count ?? 0), 0);
+  el.dbStat.textContent = `${total} 条消息`;
 }
 
 function renderConversations() {
@@ -133,6 +151,14 @@ el.input.addEventListener('input', () => {
 
 el.newChat.addEventListener('click', () => {
   if (!state.streaming) newConversation();
+});
+
+el.logout?.addEventListener('click', async () => {
+  try {
+    await fetch('/api/logout', { method: 'POST' });
+  } finally {
+    location.replace('/login.html');
+  }
 });
 
 async function send() {
@@ -341,6 +367,13 @@ async function api(url, options = {}) {
     headers: options.body ? { 'content-type': 'application/json' } : undefined,
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
+
+  // 令牌过期或被清掉：回登录页，别在主界面上堆一堆报错
+  if (res.status === 401 && !url.endsWith('/api/login')) {
+    location.replace('/login.html');
+    throw new Error('未登录');
+  }
+
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(payload.error ?? `HTTP ${res.status}`);
   return payload;

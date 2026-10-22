@@ -1,5 +1,7 @@
 // 记忆合并：把抽取出的候选事实写进档案，并处理"和已知信息冲突"。
 // 规则刻意保守：低置信度只进 staging 等用户确认，绝不静默覆盖已有认知。
+// 所有读写都按 user_id 隔离——合并规则（同 domain+key 只能有一条 active）必须限定在单个用户内，
+// 否则 A 的过敏信息会把 B 的顶掉。
 
 const AUTO_ACTIVATE = 0.75; // 达到这个置信度才自动生效
 const OVERRIDE = 0.8; // 冲突时，新事实至少要这么确信才允许顶掉旧的
@@ -61,13 +63,15 @@ export function labelOf(domain, key) {
 }
 
 /** 合并一批候选事实，返回这次发生了什么（UI 用它提示"我记下了 X 条"）。 */
-export function mergeFacts(store, facts, { now = new Date().toISOString() } = {}) {
+export function mergeFacts(store, userId, facts, { now = new Date().toISOString() } = {}) {
   const summary = { added: [], staged: [], superseded: [], reinforced: [], merged: [] };
 
   for (const fact of facts) {
     const existing = store.get(
-      "select * from profile_facts where domain = ? and key = ? and status = 'active' order by id desc limit 1",
-      [fact.domain, fact.key],
+      `select * from profile_facts
+        where user_id = ? and domain = ? and key = ? and status = 'active'
+        order by id desc limit 1`,
+      [userId, fact.domain, fact.key],
     );
 
     if (!existing) {
@@ -76,8 +80,9 @@ export function mergeFacts(store, facts, { now = new Date().toISOString() } = {}
       // 同一条信息已经在待确认里了，就别重复堆一条
       if (status === 'staging') {
         const pending = store.get(
-          "select id from profile_facts where domain = ? and key = ? and value = ? and status = 'staging'",
-          [fact.domain, fact.key, fact.value],
+          `select id from profile_facts
+            where user_id = ? and domain = ? and key = ? and value = ? and status = 'staging'`,
+          [userId, fact.domain, fact.key, fact.value],
         );
         if (pending) {
           store.run('update profile_facts set updated_at = ?, confidence = max(confidence, ?) where id = ?', [
@@ -90,7 +95,7 @@ export function mergeFacts(store, facts, { now = new Date().toISOString() } = {}
         }
       }
 
-      const id = insert(store, { ...fact, status, now });
+      const id = insert(store, userId, { ...fact, status, now });
       (status === 'active' ? summary.added : summary.staged).push(id);
       continue;
     }
@@ -114,8 +119,9 @@ export function mergeFacts(store, facts, { now = new Date().toISOString() } = {}
         ]);
         // 这条值已经并入正式档案，之前挂着等确认的同字段副本就不必再问了
         store.run(
-          "update profile_facts set status = 'rejected', updated_at = ? where domain = ? and key = ? and status = 'staging'",
-          [now, fact.domain, fact.key],
+          `update profile_facts set status = 'rejected', updated_at = ?
+            where user_id = ? and domain = ? and key = ? and status = 'staging'`,
+          [now, userId, fact.domain, fact.key],
         );
         summary.merged.push(existing.id);
       }
@@ -138,12 +144,12 @@ export function mergeFacts(store, facts, { now = new Date().toISOString() } = {}
         now,
         existing.id,
       ]);
-      const id = insert(store, { ...fact, status: 'active', now, supersedesId: existing.id });
+      const id = insert(store, userId, { ...fact, status: 'active', now, supersedesId: existing.id });
       summary.superseded.push({ oldId: existing.id, newId: id });
       continue;
     }
 
-    const id = insert(store, {
+    const id = insert(store, userId, {
       ...fact,
       status: 'staging',
       now,
@@ -157,12 +163,12 @@ export function mergeFacts(store, facts, { now = new Date().toISOString() } = {}
   return summary;
 }
 
-function insert(store, { domain, key, value, confidence, evidence, source = 'chat', status, now, supersedesId = null, note = null }) {
+function insert(store, userId, { domain, key, value, confidence, evidence, source = 'chat', status, now, supersedesId = null, note = null }) {
   return Number(
     store.run(
-      `insert into profile_facts(domain, key, value, confidence, source, evidence, status, valid_from, updated_at, supersedes_id, note)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [domain, key, value, confidence, source, evidence ?? null, status, now, now, supersedesId, note],
+      `insert into profile_facts(user_id, domain, key, value, confidence, source, evidence, status, valid_from, updated_at, supersedes_id, note)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [userId, domain, key, value, confidence, source, evidence ?? null, status, now, now, supersedesId, note],
     ).lastInsertRowid,
   );
 }
@@ -203,14 +209,15 @@ function sharesTopic(a, b) {
 }
 
 /** 用户确认一条待定事实：它成为 active，同字段的旧值退位。 */
-export function confirmFact(store, id) {
-  const fact = store.get('select * from profile_facts where id = ?', [id]);
+export function confirmFact(store, userId, id) {
+  const fact = store.get('select * from profile_facts where id = ? and user_id = ?', [id, userId]);
   if (!fact) return null;
 
   const now = new Date().toISOString();
   store.run(
-    "update profile_facts set status = 'superseded', valid_to = ?, updated_at = ? where domain = ? and key = ? and status = 'active' and id != ?",
-    [now, now, fact.domain, fact.key, id],
+    `update profile_facts set status = 'superseded', valid_to = ?, updated_at = ?
+      where user_id = ? and domain = ? and key = ? and status = 'active' and id != ?`,
+    [now, now, userId, fact.domain, fact.key, id],
   );
   store.run("update profile_facts set status = 'active', valid_from = ?, updated_at = ?, note = null where id = ?", [
     now,
@@ -221,15 +228,19 @@ export function confirmFact(store, id) {
   return store.get('select * from profile_facts where id = ?', [id]);
 }
 
-export function rejectFact(store, id) {
-  const now = new Date().toISOString();
-  store.run("update profile_facts set status = 'rejected', updated_at = ? where id = ?", [now, id]);
+export function rejectFact(store, userId, id) {
+  const fact = store.get('select id from profile_facts where id = ? and user_id = ?', [id, userId]);
+  if (!fact) return false;
+  store.run("update profile_facts set status = 'rejected', updated_at = ? where id = ?", [
+    new Date().toISOString(),
+    id,
+  ]);
   store.save();
   return true;
 }
 
-export function updateFact(store, id, { value, confidence }) {
-  const fact = store.get('select * from profile_facts where id = ?', [id]);
+export function updateFact(store, userId, id, { value, confidence }) {
+  const fact = store.get('select * from profile_facts where id = ? and user_id = ?', [id, userId]);
   if (!fact) return null;
 
   const nextValue = value === undefined ? fact.value : String(value).trim();
@@ -249,18 +260,20 @@ export function updateFact(store, id, { value, confidence }) {
   return store.get('select * from profile_facts where id = ?', [id]);
 }
 
-export function deleteFact(store, id) {
+export function deleteFact(store, userId, id) {
+  const fact = store.get('select id from profile_facts where id = ? and user_id = ?', [id, userId]);
+  if (!fact) return false;
   store.run('delete from profile_facts where id = ?', [id]);
   store.save();
   return true;
 }
 
 /** 套餐：给 UI 一次拿全（活跃事实 + 待确认 + 完成度）。 */
-export function snapshot(store) {
+export function snapshot(store, userId) {
   const select = `select id, domain, key, value, confidence, source, evidence, status, note, valid_from, updated_at
                     from profile_facts`;
-  const facts = store.all(`${select} where status = 'active' order by domain, key`);
-  const pending = store.all(`${select} where status = 'staging' order by id desc`);
+  const facts = store.all(`${select} where user_id = ? and status = 'active' order by domain, key`, [userId]);
+  const pending = store.all(`${select} where user_id = ? and status = 'staging' order by id desc`, [userId]);
 
   const ranked = facts.map((f) => ({ ...f, label: labelOf(f.domain, f.key), domainLabel: DOMAIN_LABELS[f.domain] ?? f.domain }));
   const pendingRanked = pending.map((f) => ({
@@ -287,9 +300,11 @@ export function completenessOf(facts) {
 }
 
 /** 抽取时用于提示模型"已知什么"，只取最近更新的若干条。 */
-export function activeFactsForPrompt(store, limit = 30) {
+export function activeFactsForPrompt(store, userId, limit = 30) {
   return store.all(
-    "select domain, key, value from profile_facts where status = 'active' order by updated_at desc limit ?",
-    [limit],
+    `select domain, key, value from profile_facts
+      where user_id = ? and status = 'active'
+      order by updated_at desc limit ?`,
+    [userId, limit],
   );
 }

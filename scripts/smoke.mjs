@@ -8,9 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.mjs';
 import { createMockProvider } from '../core/llm/mock.mjs';
 import { openStore } from '../db/index.mjs';
+import { hashToken } from '../core/auth.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = path.join(HERE, '..', 'data', `smoke-${Date.now()}.db`);
+
+const TOKEN = 'smoke-token-primary';
+const TOKEN_OTHER = 'smoke-token-other';
+const authHeader = { authorization: `Bearer ${TOKEN}` };
 
 let passed = 0;
 const step = (name) => {
@@ -39,12 +44,26 @@ const extractor = async ({ userText }) => {
 };
 
 async function main() {
+  // 迁移会插入 1 号占位用户；先给它设置一个已知令牌，测试才能过鉴权
+  const seed = await openStore(dbFile);
+  seed.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  seed.save();
+  seed.close();
+
   const { server, store, url } = await startServer({
     port: 0,
     provider: createMockProvider({ delayMs: 0 }),
     dbFile,
     extractor,
   });
+
+  // 第二个用户，用来验证隔离
+  store.run('insert into users(name, token_hash, created_at) values (?, ?, ?)', [
+    '另一个人',
+    hashToken(TOKEN_OTHER),
+    new Date().toISOString(),
+  ]);
+  store.save();
 
   let conversationId;
 
@@ -54,7 +73,29 @@ async function main() {
     const health = await get(`${url}/api/health`);
     assert.equal(health.ok, true);
     assert.equal(health.llm.provider, 'mock');
+    assert.equal(health.auth.configured, true);
     step('健康检查');
+
+    // --- 鉴权 ---
+    const anonymous = await fetch(`${url}/api/conversations`);
+    assert.equal(anonymous.status, 401, '未带令牌应当 401');
+    step('未登录被拒绝');
+
+    const badLogin = await fetch(`${url}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'wrong-token' }),
+    });
+    assert.equal(badLogin.status, 401, '错误令牌应当 401');
+
+    const goodLogin = await fetch(`${url}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: TOKEN }),
+    });
+    assert.equal(goodLogin.status, 200);
+    assert.match(goodLogin.headers.get('set-cookie') ?? '', /assistant_token=/, '登录成功应当下发 cookie');
+    step('令牌登录');
 
     const created = await post(`${url}/api/conversations`, {});
     conversationId = created.conversation.id;
@@ -147,6 +188,28 @@ async function main() {
     const list = await get(`${url}/api/conversations`);
     assert.equal(list.conversations[0].title, '我不能吃辣，预算每周 500');
     step('会话标题自动生成');
+
+    // --- 多用户隔离 ---
+    const otherList = await get(`${url}/api/conversations`, TOKEN_OTHER);
+    assert.equal(otherList.conversations.length, 0, '另一个用户看不到别人的会话');
+
+    const peek = await fetch(`${url}/api/conversations/${conversationId}/messages`, {
+      headers: { authorization: `Bearer ${TOKEN_OTHER}` },
+    });
+    assert.equal(peek.status, 404, '跨用户读取别人的会话应当 404');
+
+    const otherCreated = await post(`${url}/api/conversations`, {}, TOKEN_OTHER);
+    assert.ok(otherCreated.conversation.id > 0);
+
+    const mine = await get(`${url}/api/conversations`);
+    assert.ok(
+      !mine.conversations.some((c) => c.id === otherCreated.conversation.id),
+      '自己的列表里不该出现别人的会话',
+    );
+
+    const otherProfile = await get(`${url}/api/profile`, TOKEN_OTHER);
+    assert.equal(otherProfile.facts.length, 0, '别人的档案不该被看到');
+    step('多用户数据隔离');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();
@@ -175,6 +238,11 @@ async function main() {
 /** 复读守卫：用一个只会重复同一句话的 stub provider，验证 检测 → 重生成 → 替换 的整条链路。 */
 async function testRepeatGuard() {
   const guardDb = path.join(HERE, '..', 'data', `smoke-guard-${Date.now()}.db`);
+
+  const seed = await openStore(guardDb);
+  seed.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  seed.save();
+  seed.close();
 
   const repeated =
     '了解了，你打算喝一盒酸奶，然后做轻运动。酸奶富含蛋白质和钙，对健康有益。轻运动方面，你可以尝试散步或瑜伽，这两种运动对身体有很好的好处。';
@@ -232,42 +300,42 @@ main().catch((error) => {
 
 /* ---------- 小工具 ---------- */
 
-async function get(url) {
-  const res = await fetch(url);
+async function get(url, token = TOKEN) {
+  const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);
   return res.json();
 }
 
-async function post(url, body) {
+async function post(url, body, token = TOKEN) {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
   return res.json();
 }
 
-async function patch(url, body) {
+async function patch(url, body, token = TOKEN) {
   const res = await fetch(url, {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`PATCH ${url} → ${res.status}`);
   return res.json();
 }
 
-async function del(url) {
-  const res = await fetch(url, { method: 'DELETE' });
+async function del(url, token = TOKEN) {
+  const res = await fetch(url, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`DELETE ${url} → ${res.status}`);
   return res.json();
 }
 
-async function chat(url, content) {
+async function chat(url, content, token = TOKEN) {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({ content }),
   });
   if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>小助 · 登录</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="login-body">
+    <main class="login-card">
+      <h1>小助</h1>
+      <p class="login-hint">本地个人助手 · 需要访问令牌</p>
+
+      <form id="login-form" class="login-form">
+        <label for="token">访问令牌</label>
+        <input id="token" type="password" autocomplete="current-password" placeholder="粘贴令牌" required />
+        <button id="submit" type="submit">进入</button>
+      </form>
+
+      <p id="error" class="login-error" hidden></p>
+
+      <p class="login-foot">
+        令牌在电脑上运行 <code>npm run user:create</code> 生成，只显示一次。<br />
+        数据库和模型都在本机，令牌不经过任何服务器。
+      </p>
+    </main>
+
+    <script type="module" src="/login.js"></script>
+  </body>
+</html>
