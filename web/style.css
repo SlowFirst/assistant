@@ -499,3 +499,6 @@ body.profile-hidden .profile { display: none; }
 }
 /* 移动端浏览器地址栏会“吃掉” 100vh，用 dvh 兜住，避免输入框被挡住 */
 .app { height: 100vh; height: 100dvh; }
+/* 聚焦即隐藏占位提示：更接近聊天软件的输入习惯 */
+.composer textarea::placeholder { transition: color 0.12s ease; }
+.composer textarea:focus::placeholder { color: transparent; }
