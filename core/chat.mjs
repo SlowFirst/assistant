@@ -87,6 +87,34 @@ export async function runChatTurn({ store, provider, conversationId, content, on
     failure = error;
   }
 
+  // 小模型偶尔整段复读上一条回答（同长度、逐字相同）。检测到就重生成一次。
+  let regenerated = false;
+  if (!failure && !signal?.aborted && text.length > 40 && provider.name !== 'mock' && typeof provider.complete === 'function') {
+    const previous = store.get(
+      "select content from messages where conversation_id = ? and role = 'assistant' order by id desc limit 1",
+      [conversationId],
+    );
+
+    if (previous && similarity(previous.content, text) >= 0.85) {
+      try {
+        const retry = await provider.complete(
+          [
+            ...llmMessages,
+            { role: 'system', content: '你刚才那段回复和上一条几乎一模一样。请完全换一个说法，给出新的信息，不要再复述。' },
+          ],
+          { json: false, temperature: 0.9 },
+        );
+        const cleaned = String(retry ?? '').trim();
+        if (cleaned && similarity(cleaned, text) < 0.85) {
+          text = cleaned;
+          regenerated = true;
+        }
+      } catch (error) {
+        console.warn('[chat] 重生成失败:', error.message);
+      }
+    }
+  }
+
   const meta = {
     provider: provider.name,
     model: provider.model,
@@ -94,6 +122,7 @@ export async function runChatTurn({ store, provider, conversationId, content, on
   };
   if (failure) meta.error = String(failure.message ?? failure);
   if (signal?.aborted) meta.aborted = true;
+  if (regenerated) meta.regenerated = true;
 
   let assistantId = null;
   if (text.length > 0) {
@@ -110,8 +139,30 @@ export async function runChatTurn({ store, provider, conversationId, content, on
     text,
     failure,
     aborted: Boolean(signal?.aborted),
+    regenerated,
     ms: meta.ms,
   };
+}
+
+/** 字符二元组 Jaccard 相似度，用来判断"是不是同一段话"。 */
+function similarity(a, b) {
+  const norm = (s) => String(s).replace(/[\s，。！？、；：""''（）,.!?;:()\-]/g, '');
+  const left = norm(a);
+  const right = norm(b);
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+
+  const grams = (s) => {
+    const set = new Set();
+    for (let i = 0; i + 1 < s.length; i += 1) set.add(s.slice(i, i + 2));
+    return set;
+  };
+
+  const g1 = grams(left);
+  const g2 = grams(right);
+  let shared = 0;
+  for (const gram of g1) if (g2.has(gram)) shared += 1;
+  return shared / (g1.size + g2.size - shared);
 }
 
 export function makeTitle(content) {

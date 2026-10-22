@@ -185,6 +185,9 @@ async function handleChat(req, res, { store, provider, extractor, conversationId
       ms: result.ms,
     });
 
+    // 检测到整段复读并重生成过：把气泡内容替换掉（流式已经吐过旧文本）
+    if (result.regenerated) send('replace', { text: result.text, reason: 'duplicate' });
+
     // 抽取放在 done 之后：用户已经看到回复，档案更新晚一两秒不影响体验。
     if (extractor && result.text && !result.failure) {
       try {

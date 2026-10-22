@@ -33,7 +33,15 @@ export function createOpenAiProvider({ baseUrl = DEFAULT_BASE, model = DEFAULT_M
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model, messages, stream: true, temperature: 0.6 }),
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: true,
+          temperature: 0.6,
+          // 小模型容易整段复读自己上一条回答，压一下重复倾向
+          repeat_penalty: 1.08,
+          presence_penalty: 0.3,
+        }),
         signal,
       });
 

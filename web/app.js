@@ -176,6 +176,19 @@ async function send() {
         // 抽取在 done 之后还会跑一会儿，不必让输入框一直禁用
         if (seq === state.seq) setStreaming(false);
       },
+      onReplace(next) {
+        // 服务端发现回复是复读，重生成后替换内容
+        if (!next) return;
+        text = next;
+        if (!bubble) {
+          typing.remove();
+          bubble = appendMessage('assistant', '');
+        }
+        const node = bubble.firstChild;
+        if (node && node.nodeType === Node.TEXT_NODE) node.nodeValue = next;
+        else bubble.textContent = next;
+        scrollToBottom();
+      },
       onError(message) {
         typing.remove();
         if (bubble) {
@@ -274,6 +287,7 @@ function dispatchEvent(rawEvent, handlers) {
 
   if (event === 'delta') handlers.onDelta?.(payload.text ?? '');
   else if (event === 'done') handlers.onDone?.(payload);
+  else if (event === 'replace') handlers.onReplace?.(payload.text ?? '');
   else if (event === 'facts') handlers.onFacts?.(payload);
   else if (event === 'error') handlers.onError?.(payload.message ?? '未知错误');
 }
