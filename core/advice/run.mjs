@@ -1,6 +1,7 @@
 // 建议生成：规则算骨架，模型写措辞，最后用骨架覆盖数字。
 import { buildEnvelope, buildSlots, validateSlots } from './rules.mjs';
 import { saveAdvice, weekKey } from './store.mjs';
+import { completenessOf } from '../memory.mjs';
 
 export async function generateRunAdvice({ store, userId, provider, now = new Date() }) {
   const facts = store.all(
@@ -27,11 +28,18 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
     basis: envelope.rationale,
   };
 
+  const completeness = completenessOf(facts);
+
   const id = saveAdvice(store, userId, {
     kind: 'run_week',
     weekKey: payload.week,
     payload,
-    context: { facts: facts.length, baselineKm: envelope.baselineKm },
+    // 存下生成当时的档案完成度：以后看采纳率时能区分"建议差"还是"还不了解我"
+    context: {
+      facts: facts.length,
+      baselineKm: envelope.baselineKm,
+      completeness: { covered: completeness.covered, total: completeness.total },
+    },
     now: now.toISOString(),
   });
 

@@ -99,7 +99,7 @@ function renderStats(metrics) {
 
   const table = document.createElement('table');
   const head = document.createElement('tr');
-  for (const label of ['周', '生成', '采纳', '不要', '采纳率']) {
+  for (const label of ['周次', '生成', '采纳', '不要', '采纳率', '档案完成度']) {
     const th = document.createElement('th');
     th.textContent = label;
     head.append(th);
@@ -108,23 +108,31 @@ function renderStats(metrics) {
 
   for (const week of weeks) {
     const tr = document.createElement('tr');
+    const coverage = week.completeness ? `${week.completeness.covered}/${week.completeness.total}` : '—';
     const cells = [
-      week.week,
+      `${week.label} · ${week.week}`,
       String(week.generated),
       String(week.accepted),
       String(week.rejected),
       week.rate == null ? '—' : `${Math.round(week.rate * 100)}%`,
+      coverage,
     ];
     for (const [index, text] of cells.entries()) {
       const td = document.createElement('td');
       td.textContent = text;
       if (index === 4) td.className = 'rate';
+      if (index === 0) td.className = 'week';
       tr.append(td);
     }
     table.append(tr);
   }
 
   el.stats.append(table);
+
+  const hint = document.createElement('p');
+  hint.className = 'stats-hint';
+  hint.textContent = '档案完成度是那一周生成计划时的快照：数值低时采纳率低，是"还不了解你"，不是建议本身差。';
+  el.stats.append(hint);
 }
 
 function renderPlan(item) {

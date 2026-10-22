@@ -374,6 +374,9 @@ async function testAdviceApi() {
     const stats = await get(`${url}/api/advice/metrics`);
     assert.ok(Array.isArray(stats.weeks) && stats.weeks.length >= 1, '应当有按周拆分');
     assert.ok(stats.weeks[0].generated >= 1);
+    assert.ok(stats.weeks[0].label, '应当有相对周次（本周/上周）');
+    assert.ok(stats.weeks[0].completeness, '应当记录生成时的档案完成度');
+    assert.equal(stats.weeks[0].completeness.total, 6);
 
     const csv = await fetch(`${url}/api/advice/export.csv`, { headers: { authorization: `Bearer ${TOKEN}` } });
     assert.equal(csv.status, 200);

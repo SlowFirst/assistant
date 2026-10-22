@@ -98,14 +98,39 @@ export function metrics(store, userId) {
     if (item[row.status] !== undefined) item[row.status] += row.n;
   }
 
+  // 每周最新一条建议生成时的档案完成度（context 里存的快照）
+  const contextRows = store.all(
+    `select week_key, context, generated_at from advice
+      where user_id = ? and context is not null order by generated_at desc limit 80`,
+    [userId],
+  );
+
+  const completenessByWeek = new Map();
+  for (const row of contextRows) {
+    if (!row.week_key || completenessByWeek.has(row.week_key)) continue;
+    try {
+      const context = JSON.parse(row.context);
+      if (context?.completeness) completenessByWeek.set(row.week_key, context.completeness);
+    } catch {
+      /* 旧数据没有 context，忽略 */
+    }
+  }
+
+  const currentWeek = weekKey(new Date());
+
   const weeks = [...byWeek.values()]
     .map((item) => {
       const actedThisWeek = item.accepted + item.rejected;
-      return { ...item, rate: actedThisWeek ? Math.round((item.accepted / actedThisWeek) * 100) / 100 : null };
+      return {
+        ...item,
+        label: relativeWeekLabel(currentWeek, item.week),
+        // 生成那一周的档案完成度：用来区分"建议差"和"还不了解我"
+        completeness: completenessByWeek.get(item.week) ?? null,
+        rate: actedThisWeek ? Math.round((item.accepted / actedThisWeek) * 100) / 100 : null,
+      };
     })
     .sort((a, b) => (a.week < b.week ? 1 : -1));
 
-  const currentWeek = weekKey(new Date());
   const thisWeek = weeks.find((w) => w.week === currentWeek) ?? null;
 
   return {
@@ -146,6 +171,22 @@ export function toCsv(store, userId, limit = 200) {
 function csvCell(value) {
   const text = String(value ?? '');
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** "2026-W43" → 可比较的序号（同年内够用，跨年差一周误差可忽略）。 */
+function weekIndex(week) {
+  const match = /^(\d{4})-W(\d{2})$/.exec(String(week ?? ''));
+  if (!match) return Number.NaN;
+  return Number(match[1]) * 53 + Number(match[2]);
+}
+
+function relativeWeekLabel(currentWeek, week) {
+  const diff = weekIndex(currentWeek) - weekIndex(week);
+  if (!Number.isFinite(diff)) return week ?? '';
+  if (diff === 0) return '本周';
+  if (diff === 1) return '上周';
+  if (diff > 1) return `${diff} 周前`;
+  return '未来';
 }
 
 function hydrate(row) {
