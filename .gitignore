@@ -1,6 +1,8 @@
 node_modules/
 data/*.db
 data/*.db.tmp
+data/_*.mjs
+logs/
 .npm-cache/
 npm-debug.log*
 *.log

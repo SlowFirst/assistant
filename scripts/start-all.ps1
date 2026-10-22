@@ -1,0 +1,95 @@
+﻿# 一键启动：两个模型服务 + 应用。进程隐藏窗口独立运行，关掉终端也不影响。
+# 用法： powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
+#        powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -NoApp
+param(
+  [switch]$NoApp,
+  [string]$LlamaBin = '',
+  [string]$ModelDir = '',
+  [int]$Threads = 0
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$logDir = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+if (-not $LlamaBin) {
+  if ($env:LLAMA_BIN) { $LlamaBin = $env:LLAMA_BIN } else { $LlamaBin = 'C:\Users\zcf\Downloads\llama\bin\llama-server.exe' }
+}
+if (-not $ModelDir) {
+  if ($env:MODEL_DIR) { $ModelDir = $env:MODEL_DIR } else { $ModelDir = 'C:\Users\zcf\models' }
+}
+if ($Threads -le 0) {
+  if ($env:LLAMA_THREADS) { $Threads = [int]$env:LLAMA_THREADS } else { $Threads = 8 }
+}
+
+if (-not (Test-Path $LlamaBin)) { throw "找不到 llama-server：$LlamaBin（用 -LlamaBin 指定）" }
+
+$services = @(
+  @{ name = 'chat';    port = 11435; model = (Join-Path $ModelDir 'qwen2.5-1.5b-instruct-q4_k_m.gguf') },
+  @{ name = 'extract'; port = 11436; model = (Join-Path $ModelDir 'qwen2.5-3b-instruct-q4_k_m.gguf') }
+)
+
+foreach ($svc in $services) {
+  $pidFile = Join-Path $logDir ($svc.name + '.pid')
+
+  if (Test-Path $pidFile) {
+    $old = Get-Content $pidFile -ErrorAction SilentlyContinue
+    if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
+      Write-Host ("[{0}] 已在运行 pid={1}，跳过" -f $svc.name, $old)
+      continue
+    }
+  }
+
+  if (-not (Test-Path $svc.model)) {
+    Write-Warning ("[{0}] 缺少模型 {1}，跳过" -f $svc.name, $svc.model)
+    continue
+  }
+
+  $args = @('-m', $svc.model, '--host', '127.0.0.1', '--port', $svc.port,
+            '-c', '4096', '-t', $Threads, '-ngl', '0', '--no-webui')
+  $proc = Start-Process -FilePath $LlamaBin -ArgumentList $args -WindowStyle Hidden -PassThru `
+    -RedirectStandardOutput (Join-Path $logDir ($svc.name + '.log')) `
+    -RedirectStandardError  (Join-Path $logDir ($svc.name + '.err.log'))
+
+  $proc.Id | Set-Content -Path $pidFile
+  Write-Host ("[{0}] 启动中 pid={1} 端口 {2}" -f $svc.name, $proc.Id, $svc.port)
+}
+
+foreach ($svc in $services) {
+  $ready = $false
+  for ($i = 0; $i -lt 30; $i += 1) {
+    try {
+      $null = Invoke-RestMethod ("http://127.0.0.1:{0}/v1/models" -f $svc.port) -TimeoutSec 2
+      $ready = $true
+      break
+    } catch {
+      Start-Sleep -Seconds 2
+    }
+  }
+  if ($ready) { Write-Host ("[{0}] 就绪" -f $svc.name) }
+  else { Write-Host ("[{0}] 未就绪，看 logs/{0}.err.log" -f $svc.name) }
+}
+
+if ($NoApp) { return }
+
+$appPid = Join-Path $logDir 'app.pid'
+if ((Test-Path $appPid) -and (Get-Process -Id (Get-Content $appPid) -ErrorAction SilentlyContinue)) {
+  Write-Host "[app] 已在运行，跳过"
+  return
+}
+
+$env:ASSISTANT_LLM = 'openai'
+$env:ASSISTANT_OPENAI_BASE = 'http://127.0.0.1:11435/v1'
+$env:ASSISTANT_MODEL = 'qwen2.5-1.5b-instruct'
+$env:ASSISTANT_EXTRACT_BASE = 'http://127.0.0.1:11436/v1'
+$env:ASSISTANT_EXTRACT_MODEL = 'qwen2.5-3b-instruct'
+
+$app = Start-Process -FilePath 'node' -ArgumentList @('server/index.mjs') -WorkingDirectory $root `
+  -WindowStyle Hidden -PassThru `
+  -RedirectStandardOutput (Join-Path $logDir 'app.log') `
+  -RedirectStandardError  (Join-Path $logDir 'app.err.log')
+
+$app.Id | Set-Content -Path $appPid
+Start-Sleep -Seconds 2
+Write-Host ("[app] pid={0} → http://127.0.0.1:8787" -f $app.Id)
