@@ -1,8 +1,10 @@
 ﻿# 一键启动：两个模型服务 + 应用。进程隐藏窗口独立运行，关掉终端也不影响。
 # 用法： powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
+#        powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Lan    # 允许手机访问
 #        powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -NoApp
 param(
   [switch]$NoApp,
+  [switch]$Lan,
   [string]$LlamaBin = '',
   [string]$ModelDir = '',
   [int]$Threads = 0
@@ -85,6 +87,14 @@ $env:ASSISTANT_MODEL = 'qwen2.5-1.5b-instruct'
 $env:ASSISTANT_EXTRACT_BASE = 'http://127.0.0.1:11436/v1'
 $env:ASSISTANT_EXTRACT_MODEL = 'qwen2.5-3b-instruct'
 
+if ($Lan) {
+  $env:HOST = '0.0.0.0'
+  $lanIp = ([System.Net.Dns]::GetHostAddresses([System.Net.Dns]::GetHostName()) |
+    Where-Object { $_.AddressFamily -eq 'InterNetwork' } |
+    Select-Object -First 1).IPAddressToString
+  if (-not $lanIp) { $lanIp = '<本机局域网IP>' }
+}
+
 $app = Start-Process -FilePath 'node' -ArgumentList @('server/index.mjs') -WorkingDirectory $root `
   -WindowStyle Hidden -PassThru `
   -RedirectStandardOutput (Join-Path $logDir 'app.log') `
@@ -92,4 +102,10 @@ $app = Start-Process -FilePath 'node' -ArgumentList @('server/index.mjs') -Worki
 
 $app.Id | Set-Content -Path $appPid
 Start-Sleep -Seconds 2
-Write-Host ("[app] pid={0} → http://127.0.0.1:8787" -f $app.Id)
+
+if ($Lan) {
+  Write-Host ("[app] pid={0} → 本机 http://127.0.0.1:8787 · 手机 http://{1}:8787" -f $app.Id, $lanIp)
+  Write-Host '      手机需在同一 WiFi；连不上就先看 Windows 网络是不是"专用网络"，以及防火墙是否放行了 8787。'
+} else {
+  Write-Host ("[app] pid={0} → http://127.0.0.1:8787" -f $app.Id)
+}

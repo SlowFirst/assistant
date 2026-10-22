@@ -375,12 +375,68 @@ export async function startServer({
   const store = await openStore(dbFile);
   const resolvedExtractor = extractor === null ? null : (extractor ?? createDefaultExtractor(provider));
   const server = createApp({ store, provider, extractor: resolvedExtractor });
-  await new Promise((resolve) => server.listen(port, host, resolve));
+
+  // 端口被占用时给一句能照做的提示，而不是抛一串 EADDRINUSE 栈
+  await new Promise((resolve, reject) => {
+    server.once('error', (error) => {
+      if (error.code === 'EADDRINUSE') {
+        reject(new Error(`端口 ${port} 已被占用：先运行 scripts\\stop-all.ps1，或设 PORT=其它端口后重试。`));
+      } else {
+        reject(error);
+      }
+    });
+    server.listen(port, host, resolve);
+  });
+
   return { server, store, provider, extractor: resolvedExtractor, url: `http://${host}:${server.address().port}` };
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+/**
+ * 单实例锁：Windows 上 Node 允许同一端口被绑两次，两个进程同时写同一个库会互相覆盖。
+ * 用 pid 文件挡住第二个实例。
+ */
+function acquireLock(lockFile) {
+  const takeOver = () => fs.writeFileSync(lockFile, String(process.pid), 'utf8');
+
+  try {
+    fs.writeFileSync(lockFile, String(process.pid), { encoding: 'utf8', flag: 'wx' });
+    return { ok: true };
+  } catch {
+    let holder = 0;
+    try {
+      holder = Number(fs.readFileSync(lockFile, 'utf8').trim());
+    } catch {
+      holder = 0;
+    }
+
+    if (holder && isAlive(holder)) return { ok: false, pid: holder };
+    takeOver(); // 上一个进程已经死了，接管
+    return { ok: true };
+  }
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 if (isMain) {
+  const LOCK_FILE = path.join(path.dirname(DATA_FILE), 'assistant.lock');
+  fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
+
+  const lock = acquireLock(LOCK_FILE);
+  if (!lock.ok) {
+    console.error(`已经有一个实例在跑（pid ${lock.pid}）。`);
+    console.error('要重启先运行 scripts\\stop-all.ps1，或 kill 掉那个进程。');
+    process.exit(1);
+  }
+
   const { url, provider, store, extractor } = await startServer();
   console.log(`小助已启动: ${url}`);
   console.log(`provider: ${provider.name} / ${provider.model}`);
@@ -399,6 +455,7 @@ if (isMain) {
 
   const shutdown = () => {
     store.close();
+    fs.rmSync(LOCK_FILE, { force: true });
     process.exit(0);
   };
   process.on('SIGINT', shutdown);
