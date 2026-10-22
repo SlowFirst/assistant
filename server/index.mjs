@@ -11,7 +11,7 @@ import { createOpenAiProvider } from '../core/llm/openai.mjs';
 import { listConversations, createConversation, getMessages, runChatTurn, findConversation } from '../core/chat.mjs';
 import { createLlmExtractor } from '../core/extract.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
-import { listAdvice, recordFeedback, metrics as adviceMetrics, latestUnseen, markSeen } from '../core/advice/store.mjs';
+import { listAdvice, recordFeedback, metrics as adviceMetrics, latestUnseen, markSeen, toCsv } from '../core/advice/store.mjs';
 import { startAdviceScheduler } from '../core/advice/scheduler.mjs';
 import {
   findUserByToken,
@@ -185,6 +185,20 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
 
   if (req.method === 'GET' && pathname === '/api/advice/unseen') {
     return sendJson(res, 200, { advice: latestUnseen(store, user.id) });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/advice/metrics') {
+    return sendJson(res, 200, adviceMetrics(store, user.id));
+  }
+
+  if (req.method === 'GET' && pathname === '/api/advice/export.csv') {
+    const csv = toCsv(store, user.id);
+    res.writeHead(200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="advice.csv"',
+    });
+    // BOM：让 Excel 正确识别中文
+    return res.end(`\ufeff${csv}`);
   }
 
   const seenMatch = pathname.match(/^\/api\/advice\/(\d+)\/seen$/);

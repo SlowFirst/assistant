@@ -3,6 +3,7 @@ const el = {
   title: document.getElementById('title'),
   basis: document.getElementById('basis'),
   metrics: document.getElementById('metrics'),
+  stats: document.getElementById('stats'),
   cards: document.getElementById('cards'),
   empty: document.getElementById('empty'),
   history: document.getElementById('history'),
@@ -67,12 +68,63 @@ async function feedback(id, action) {
 function renderMetrics(metrics) {
   if (!metrics || !metrics.generated) {
     el.metrics.hidden = true;
+    el.stats.hidden = true;
     return;
   }
 
-  const rate = metrics.adoptionRate == null ? '—' : `${Math.round(metrics.adoptionRate * 100)}%`;
+  const rate = metrics.adoptionRate == null ? '还没表态' : `${Math.round(metrics.adoptionRate * 100)}%`;
   el.metrics.hidden = false;
-  el.metrics.textContent = `共生成 ${metrics.generated} 份 · 采纳 ${metrics.accepted} · 不要 ${metrics.rejected} · 采纳率 ${rate}`;
+  el.metrics.textContent =
+    `累计生成 ${metrics.generated} 份 · 采纳 ${metrics.accepted} · 不要 ${metrics.rejected} · ` +
+    `换过 ${metrics.swapped} · 采纳率 ${rate}`;
+
+  renderStats(metrics);
+}
+
+/** 按周拆开：两周以上才值得看趋势。 */
+function renderStats(metrics) {
+  const weeks = metrics.weeks ?? [];
+  if (weeks.length < 2) {
+    el.stats.hidden = true;
+    return;
+  }
+
+  el.stats.hidden = false;
+  el.stats.replaceChildren();
+
+  const title = document.createElement('div');
+  title.className = 'stats-title';
+  title.textContent = '按周采纳情况';
+  el.stats.append(title);
+
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  for (const label of ['周', '生成', '采纳', '不要', '采纳率']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    head.append(th);
+  }
+  table.append(head);
+
+  for (const week of weeks) {
+    const tr = document.createElement('tr');
+    const cells = [
+      week.week,
+      String(week.generated),
+      String(week.accepted),
+      String(week.rejected),
+      week.rate == null ? '—' : `${Math.round(week.rate * 100)}%`,
+    ];
+    for (const [index, text] of cells.entries()) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (index === 4) td.className = 'rate';
+      tr.append(td);
+    }
+    table.append(tr);
+  }
+
+  el.stats.append(table);
 }
 
 function renderPlan(item) {

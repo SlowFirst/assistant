@@ -370,6 +370,16 @@ async function testAdviceApi() {
     const afterSeen = await get(`${url}/api/advice/unseen`);
     assert.equal(afterSeen.advice, null, '标记已读后不该再有未读');
 
+    // 按周统计与 CSV 导出
+    const stats = await get(`${url}/api/advice/metrics`);
+    assert.ok(Array.isArray(stats.weeks) && stats.weeks.length >= 1, '应当有按周拆分');
+    assert.ok(stats.weeks[0].generated >= 1);
+
+    const csv = await fetch(`${url}/api/advice/export.csv`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    assert.equal(csv.status, 200);
+    const csvText = await csv.text();
+    assert.match(csvText, /^﻿?id,week,kind/, 'CSV 应当有表头');
+
     step('建议接口：生成 / 采纳 / 采纳率埋点 / 未读提醒');
   } finally {
     await new Promise((resolve) => server.close(resolve));

@@ -73,7 +73,7 @@ export function recordFeedback(store, userId, id, action, note = null) {
   return status;
 }
 
-/** 埋点：生成量、采纳率、按周的采纳情况。 */
+/** 埋点：总量、采纳率、按周拆分（看趋势用）。 */
 export function metrics(store, userId) {
   const rows = store.all('select status, count(*) as n from advice where user_id = ? group by status', [userId]);
   const byStatus = Object.fromEntries(rows.map((r) => [r.status, r.n]));
@@ -82,11 +82,31 @@ export function metrics(store, userId) {
   const rejected = byStatus.rejected ?? 0;
   const acted = accepted + rejected;
 
-  const weekly = store.all(
+  const weeklyRows = store.all(
     `select week_key, status, count(*) as n from advice
-      where user_id = ? group by week_key, status order by week_key desc limit 20`,
+      where user_id = ? group by week_key, status order by week_key desc limit 40`,
     [userId],
   );
+
+  const byWeek = new Map();
+  for (const row of weeklyRows) {
+    if (!byWeek.has(row.week_key)) {
+      byWeek.set(row.week_key, { week: row.week_key, generated: 0, shown: 0, accepted: 0, rejected: 0, swapped: 0 });
+    }
+    const item = byWeek.get(row.week_key);
+    item.generated += row.n;
+    if (item[row.status] !== undefined) item[row.status] += row.n;
+  }
+
+  const weeks = [...byWeek.values()]
+    .map((item) => {
+      const actedThisWeek = item.accepted + item.rejected;
+      return { ...item, rate: actedThisWeek ? Math.round((item.accepted / actedThisWeek) * 100) / 100 : null };
+    })
+    .sort((a, b) => (a.week < b.week ? 1 : -1));
+
+  const currentWeek = weekKey(new Date());
+  const thisWeek = weeks.find((w) => w.week === currentWeek) ?? null;
 
   return {
     generated: rows.reduce((sum, r) => sum + r.n, 0),
@@ -95,8 +115,37 @@ export function metrics(store, userId) {
     rejected,
     swapped: byStatus.swapped ?? 0,
     adoptionRate: acted ? Math.round((accepted / acted) * 100) / 100 : null,
-    weekly,
+    thisWeek,
+    weeks,
   };
+}
+
+/** 导出 CSV，拿去和日历对照，或丢进 Excel 看趋势。 */
+export function toCsv(store, userId, limit = 200) {
+  const rows = listAdvice(store, userId, limit);
+  const header = ['id', 'week', 'kind', 'generated_at', 'status', 'acted_at', 'title', 'slots'];
+  const lines = [header.join(',')];
+
+  for (const row of rows) {
+    const cells = [
+      row.id,
+      row.week_key ?? '',
+      row.kind,
+      row.generated_at,
+      row.status,
+      row.acted_at ?? '',
+      row.payload?.title ?? '',
+      (row.payload?.slots ?? []).map((s) => `${s.title}(${s.minutes}min)`).join(' '),
+    ].map(csvCell);
+    lines.push(cells.join(','));
+  }
+
+  return lines.join('\r\n');
+}
+
+function csvCell(value) {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 function hydrate(row) {

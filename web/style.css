@@ -597,3 +597,23 @@ body.profile-hidden .profile { display: none; }
 @media (max-width: 760px) {
   .notice { margin: 8px 12px 0; font-size: 12.5px; }
 }
+/* ---------- 采纳率统计 ---------- */
+.stats {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--bg-soft);
+}
+.stats-title { font-size: 11.5px; letter-spacing: 0.06em; color: #6f7883; margin-bottom: 8px; }
+.stats table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.stats th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.stats td { padding: 5px 6px; border-bottom: 1px solid #23272e; }
+.stats tr:last-child td { border-bottom: 0; }
+.stats td.rate { color: #7fd39a; }
