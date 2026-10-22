@@ -31,7 +31,9 @@
           <h1 id="chat-title">新对话</h1>
           <div class="topbar-right">
             <span id="llm-status" class="status" title="模型状态"></span>
-            <button id="profile-toggle" class="ghost" type="button" aria-controls="profile-panel">我了解到的你</button>
+            <button id="profile-toggle" class="ghost" type="button" aria-controls="profile-panel" title="我了解到的你">
+              <span class="wide-only">我了解到的你</span><span class="narrow-only">档案</span>
+            </button>
             <span id="user-name" class="user-name"></span>
             <button id="logout" class="ghost" type="button" title="退出登录">退出</button>
           </div>
@@ -45,7 +47,7 @@
           <textarea
             id="input"
             rows="1"
-            placeholder="说点什么，或者从「你平时几点睡」这种问题开始…"
+            placeholder="说点什么…"
             maxlength="4000"
           ></textarea>
           <button id="send" type="submit">发送</button>

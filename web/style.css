@@ -452,3 +452,48 @@ body.profile-hidden .profile { display: none; }
 .login-foot code { background: var(--panel); padding: 1px 5px; border-radius: 5px; }
 
 .user-name { color: var(--muted); font-size: 12px; }
+/* ---------- 顶部栏：防止按钮被挤成竖排 ---------- */
+.wide-only { display: inline; }
+.narrow-only { display: none; }
+
+.topbar { gap: 10px; }
+.topbar h1 { flex: 1 1 auto; min-width: 0; }
+.topbar-right { flex: 0 0 auto; }
+.status, .ghost, .user-name { white-space: nowrap; }
+
+/* ---------- 移动端 ---------- */
+@media (max-width: 760px) {
+  .wide-only { display: none; }
+  .narrow-only { display: inline; }
+
+  .topbar { padding: 10px 12px; gap: 8px; }
+  .topbar h1 { font-size: 14px; }
+  .topbar-right { gap: 6px; }
+  .ghost { padding: 5px 8px; font-size: 12px; border-radius: 7px; }
+  .user-name { display: none; }
+
+  /* 状态只留圆点，把四个字的宽度让给标题 */
+  .status { font-size: 0; }
+  .status::before { margin-right: 0; }
+
+  .banner { margin: 8px 12px 0; font-size: 12px; padding: 8px 10px; }
+  .messages { padding: 12px 12px 4px; gap: 10px; }
+  .bubble { max-width: 86%; padding: 9px 12px; }
+  .composer { padding: 8px 12px 4px; gap: 8px; }
+  .composer textarea { padding: 9px 12px; font-size: 14px; }
+  .composer button { padding: 9px 14px; }
+  .hint { padding: 0 12px 10px; font-size: 11px; gap: 8px; }
+}
+@media (max-width: 760px) {
+  /* 手机上没有物理键盘，这行提示没意义 */
+  .hint span:first-child { display: none; }
+  .hint { justify-content: flex-end; }
+
+  /* iOS 底部安全区 */
+  .composer { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 760px) {
+  /* 档案抽屉别撑满整屏，留一条边能点回去 */
+  .profile { width: min(328px, 88vw); }
+  .fact-actions { opacity: 1; }   /* 手机没有 hover，操作按钮常显 */
+}
