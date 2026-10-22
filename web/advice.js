@@ -1,0 +1,195 @@
+// 建议页：展示本周计划卡片，采集采纳/拒绝，显示采纳率。
+const el = {
+  title: document.getElementById('title'),
+  basis: document.getElementById('basis'),
+  metrics: document.getElementById('metrics'),
+  cards: document.getElementById('cards'),
+  empty: document.getElementById('empty'),
+  history: document.getElementById('history'),
+  generate: document.getElementById('generate'),
+};
+
+let latest = null;
+
+init();
+
+async function init() {
+  el.generate.addEventListener('click', () => generate());
+  try {
+    await load();
+  } catch (error) {
+    el.empty.hidden = false;
+    el.empty.textContent = `读取失败：${error.message}`;
+  }
+}
+
+async function load() {
+  const data = await api('/api/advice');
+  latest = data.items.find((item) => item.status === 'shown') ?? data.items[0] ?? null;
+  renderMetrics(data.metrics);
+  renderPlan(latest);
+  renderHistory(data.items.filter((item) => item !== latest));
+}
+
+async function generate() {
+  el.generate.disabled = true;
+  el.generate.textContent = '生成中…';
+  try {
+    await api('/api/advice/generate', { method: 'POST', body: {} });
+    await load();
+  } catch (error) {
+    el.empty.hidden = false;
+    el.empty.textContent = `生成失败：${error.message}`;
+  } finally {
+    el.generate.disabled = false;
+    el.generate.textContent = '生成 / 刷新';
+  }
+}
+
+async function feedback(id, action) {
+  try {
+    await api(`/api/advice/${id}/feedback`, { method: 'POST', body: { action } });
+    if (action === 'swap') await generate();
+    else await load();
+  } catch (error) {
+    el.empty.hidden = false;
+    el.empty.textContent = `操作失败：${error.message}`;
+  }
+}
+
+/* ---------------- 渲染 ---------------- */
+
+function renderMetrics(metrics) {
+  if (!metrics || !metrics.generated) {
+    el.metrics.hidden = true;
+    return;
+  }
+
+  const rate = metrics.adoptionRate == null ? '—' : `${Math.round(metrics.adoptionRate * 100)}%`;
+  el.metrics.hidden = false;
+  el.metrics.textContent = `共生成 ${metrics.generated} 份 · 采纳 ${metrics.accepted} · 不要 ${metrics.rejected} · 采纳率 ${rate}`;
+}
+
+function renderPlan(item) {
+  el.cards.replaceChildren();
+
+  if (!item) {
+    el.empty.hidden = false;
+    el.title.textContent = '本周计划';
+    el.basis.textContent = '';
+    return;
+  }
+
+  el.empty.hidden = true;
+  el.title.textContent = item.payload.title ?? '本周计划';
+  el.basis.textContent = item.payload.basis ?? '';
+
+  for (const slot of item.payload.slots ?? []) {
+    el.cards.append(card(item, slot));
+  }
+}
+
+function card(item, slot) {
+  const node = document.createElement('article');
+  node.className = 'card';
+
+  const head = document.createElement('div');
+  head.className = 'card-head';
+  head.append(span('card-title', slot.title), span('card-when', `${slot.when} · ${slot.minutes} 分钟`));
+
+  const intensity = document.createElement('p');
+  intensity.className = 'card-line';
+  intensity.textContent = `强度：${slot.intensity}`;
+
+  const why = document.createElement('p');
+  why.className = 'card-line';
+  why.textContent = slot.why;
+
+  const alt = document.createElement('p');
+  alt.className = 'card-line muted';
+  alt.textContent = `替代：${slot.alternative}`;
+
+  node.append(head, intensity, why, alt);
+
+  if (item.status === 'shown') {
+    const actions = document.createElement('div');
+    actions.className = 'card-actions';
+    actions.append(
+      actionButton('采纳', 'primary', () => feedback(item.id, 'accept')),
+      actionButton('换一个', '', () => feedback(item.id, 'swap')),
+      actionButton('不想要', 'danger', () => feedback(item.id, 'reject')),
+    );
+    node.append(actions);
+  } else {
+    node.append(statusLine(item));
+  }
+
+  return node;
+}
+
+function statusLine(item) {
+  const label = { accepted: '已采纳', rejected: '已拒绝', swapped: '已换过' }[item.status] ?? item.status;
+  const line = document.createElement('p');
+  line.className = 'card-line muted';
+  line.textContent = `状态：${label}`;
+  return line;
+}
+
+function renderHistory(items) {
+  el.history.replaceChildren();
+  if (!items.length) return;
+
+  const title = document.createElement('h2');
+  title.className = 'history-title';
+  title.textContent = '之前的计划';
+  el.history.append(title);
+
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'history-row';
+    row.append(
+      span('', `${item.week_key ?? ''} · ${item.payload?.title ?? item.kind}`),
+      span('muted', { accepted: '已采纳', rejected: '已拒绝', swapped: '已换过', shown: '未处理' }[item.status] ?? item.status),
+    );
+    el.history.append(row);
+  }
+}
+
+/* ---------------- 小工具 ---------------- */
+
+function span(className, text) {
+  const node = document.createElement('span');
+  if (className) node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function actionButton(text, variant, onClick) {
+  const node = document.createElement('button');
+  node.type = 'button';
+  node.className = `mini ${variant}`.trim();
+  node.textContent = text;
+  node.addEventListener('click', async () => {
+    node.disabled = true;
+    await onClick();
+    node.disabled = false;
+  });
+  return node;
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    method: options.method ?? 'GET',
+    headers: options.body ? { 'content-type': 'application/json' } : undefined,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+
+  if (res.status === 401) {
+    location.replace('/login.html');
+    throw new Error('未登录');
+  }
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(payload.error ?? `HTTP ${res.status}`);
+  return payload;
+}

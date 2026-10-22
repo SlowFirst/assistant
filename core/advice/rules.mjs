@@ -1,0 +1,200 @@
+// 运动建议的规则层：所有数字（跑量、时长、能否跑）都由这里算，模型只负责措辞。
+// 这是"硬约束零违反"的根基——模型可以写错话，但不能改数字。
+//
+// 事实是自由文本（"每周跑 3 次，每次 5 公里"），所以这里用保守的启发式：
+// 解析不出来就按"新手"处理，宁可少给，不可给多。
+
+const KM = /([一二三四五六七八九十两\d]+(?:\.\d+)?)\s*(?:公里|千米|km)/i;
+const TIMES_PER_WEEK = /(?:每周|一周|每星期|周)[^\d一二三四五六七八九十两]{0,4}?([一二三四五六七八九十两\d]+)\s*次/;
+const EVENINGS = /([一二三四五六七八九十两\d]+)\s*个?(?:晚上|次|天)/;
+
+const INJURY = /膝|踝|腰|肩|颈|伤|疼|痛|不适|手术|复发/;
+
+export function buildEnvelope(facts, { now = new Date() } = {}) {
+  const value = (domain, key) => facts.find((f) => f.domain === domain && f.key === key)?.value ?? '';
+
+  const routine = value('exercise', 'routine');
+  const recentLoad = value('exercise', 'recent_load');
+  const injury = value('health', 'injury_or_limit');
+  const freeTime = value('basics', 'weekly_free_time');
+  const goal = value('goals', 'primary');
+
+  const baselineKm = extractWeeklyKm(routine) ?? extractWeeklyKm(recentLoad) ?? 0;
+  const injuryLimited = INJURY.test(injury);
+  const sessions = clamp(extractSessions(freeTime) ?? (baselineKm > 0 ? 3 : 2), 1, 4);
+  const weeklyCapKm = baselineKm > 0 ? round1(baselineKm * 1.1) : 10;
+  const minutesPerSession = clamp(Math.round((weeklyCapKm / sessions) * 7), 15, 60);
+
+  return {
+    baselineKm,
+    weeklyCapKm,
+    sessions,
+    minutesPerSession,
+    injuryLimited,
+    injuryNote: injury,
+    goal,
+    rationale: baselineKm > 0
+      ? `你目前每周约 ${baselineKm} 公里，本周上限按 10% 增幅算到 ${weeklyCapKm} 公里。`
+      : '你还没有稳定的跑量记录，先从每周 10 公里以内起步。',
+    computedAt: now.toISOString(),
+  };
+}
+
+export function extractWeeklyKm(text) {
+  if (!text) return null;
+  const km = text.match(KM);
+  if (!km) return null;
+
+  const perSession = toNumber(km[1]);
+  if (!Number.isFinite(perSession) || perSession <= 0) return null;
+
+  const times = text.match(TIMES_PER_WEEK);
+  const perWeekFactor = times ? toNumber(times[1]) : 1;
+  // 只说了"一次 20 公里"这种，按每周 1 次保守算
+  return round1(perSession * Math.min(perWeekFactor, 7));
+}
+
+export function extractSessions(text) {
+  if (!text) return null;
+  const match = text.match(EVENINGS);
+  if (!match) return null;
+  const value = toNumber(match[1]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** 支持"三 / 两 / 3"这类混写；认不出来返回 NaN。 */
+export function toNumber(token) {
+  const text = String(token ?? '').trim();
+  if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text);
+
+  const digits = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  if (text === '十') return 10;
+  if (text.startsWith('十')) return 10 + (digits[text[1]] ?? 0);
+  if (text.endsWith('十')) return (digits[text[0]] ?? 0) * 10;
+  if (text.length === 2 && text[1] === '十') return (digits[text[0]] ?? 0) * 10;
+
+  return digits[text] ?? Number.NaN;
+}
+
+/** 生成计划骨架：数字与强度在这里定死，措辞留给模型。 */
+export function buildSlots(envelope) {
+  const { injuryLimited, minutesPerSession, weeklyCapKm, sessions } = envelope;
+
+  const main = injuryLimited
+    ? {
+        id: 'main',
+        title: '低冲击有氧',
+        when: '周六',
+        minutes: clamp(minutesPerSession, 15, 45),
+        intensity: '能正常说话，不喘到说不出整句',
+        why: `你有「${envelope.injuryNote}」的记录，先用游泳、单车或快走代替跑跳。`,
+        alternative: '如果关节有不适，改成 15 分钟拉伸即可，不要硬撑。',
+      }
+    : {
+        id: 'main',
+        title: baselineTitle(envelope.baselineKm),
+        when: '周六',
+        minutes: minutesPerSession,
+        intensity: envelope.baselineKm > 0 ? '能说话但略喘' : '以走为主，能完整聊天',
+        why: `本周跑量控制在 ${weeklyCapKm} 公里以内，这次占 ${minutesPerSession} 分钟。`,
+        alternative: '下雨或太累：换成室内快走 20 分钟，效果接近。',
+      };
+
+  const support = {
+    id: 'support',
+    title: '轻活动',
+    when: '周日',
+    minutes: 20,
+    intensity: '轻松，微出汗即可',
+    why: `一周 ${sessions} 次里，这次是恢复性的，不追求量。`,
+    alternative: '如果周六跑完明显酸痛，这次改成散步或直接休息。',
+  };
+
+  const stretch = {
+    id: 'stretch',
+    title: '拉伸与放松',
+    when: '每天睡前',
+    minutes: 10,
+    intensity: '轻',
+    why: '固定一个低门槛动作，比"想起来才做"更容易坚持。',
+    alternative: '时间不够就只做小腿和髋部两个动作。',
+  };
+
+  return [main, support, stretch];
+}
+
+function baselineTitle(baselineKm) {
+  if (baselineKm <= 0) return '快走 + 慢跑交替';
+  if (baselineKm < 15) return '慢跑';
+  return '常规跑';
+}
+
+export function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+/** 校验模型改写后的卡片：数字必须对得上，项目不能换，字段不能缺。 */
+export function validateSlots(slots, skeleton, envelope = null) {
+  if (!Array.isArray(slots) || slots.length !== skeleton.length) return null;
+
+  const byId = new Map(slots.map((slot) => [slot?.id, slot]));
+  const result = [];
+
+  for (const base of skeleton) {
+    const draft = byId.get(base.id);
+    if (!draft) return null;
+
+    const why = String(draft.why ?? '').trim();
+    if (why.length < 8 || why.length > 120) return null;
+    if (!whyIsConsistent(why, base, envelope)) return null;
+
+    result.push({
+      ...base,
+      // 数字与强度一律取骨架，模型只能改写 why / alternative
+      why,
+      alternative: String(draft.alternative ?? base.alternative).trim().slice(0, 120) || base.alternative,
+    });
+  }
+
+  return result;
+}
+
+const PRIMARY_ACTIVITIES = ['跑', '走', '拉伸', '伸展', '游泳', '骑', '单车', '瑜伽'];
+
+/**
+ * 拦两类错误：
+ * 1. 编造数字：出现的公里/次/分钟必须等于规则层算出来的值
+ * 2. 跑题：卡片是"快走+慢跑"，就得提走或跑——不能整段都在说骑车
+ */
+function whyIsConsistent(why, slot, envelope) {
+  const pattern = /(\d+(?:\.\d+)?)\s*(公里|千米|km|分钟|次)/gi;
+  let match;
+
+  while ((match = pattern.exec(why)) !== null) {
+    const value = Number(match[1]);
+    const unit = match[2].toLowerCase();
+
+    if (unit === '分钟') {
+      if (value !== slot.minutes) return false;
+      continue;
+    }
+
+    // 没有 envelope 时（单元测试），只允许复述卡片自己的分钟数
+    if (!envelope) return false;
+
+    if ((unit === '公里' || unit === '千米' || unit === 'km') && value === envelope.weeklyCapKm) continue;
+    if (unit === '次' && value === envelope.sessions) continue;
+
+    return false;
+  }
+
+  // 正向要求：卡片标题里的项目，why 里必须提到一个
+  const primary = PRIMARY_ACTIVITIES.filter((word) => slot.title.includes(word));
+  if (primary.length && !primary.some((word) => why.includes(word))) return false;
+
+  return true;
+}

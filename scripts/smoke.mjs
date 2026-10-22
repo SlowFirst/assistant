@@ -9,6 +9,7 @@ import { startServer } from '../server/index.mjs';
 import { createMockProvider } from '../core/llm/mock.mjs';
 import { openStore } from '../db/index.mjs';
 import { hashToken } from '../core/auth.mjs';
+import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = path.join(HERE, '..', 'data', `smoke-${Date.now()}.db`);
@@ -232,7 +233,115 @@ async function main() {
   // --- 复读守卫（独立实例，用 stub provider）---
   await testRepeatGuard();
 
+  // --- 建议引擎 ---
+  testAdviceRules();
+  await testAdviceApi();
+
   console.log(`\n全部通过（${passed} 项检查）`);
+}
+
+/** 规则层：跑量上限、伤病降级、模型改数字无效。 */
+function testAdviceRules() {
+  const facts = [
+    { domain: 'exercise', key: 'routine', value: '每周跑 3 次，每次 5 公里' },
+    { domain: 'health', key: 'injury_or_limit', value: '膝盖有点疼' },
+    { domain: 'basics', key: 'weekly_free_time', value: '每周两个晚上' },
+  ];
+
+  const env = buildEnvelope(facts);
+  assert.equal(env.baselineKm, 15, '3 次 × 5 公里 = 15');
+  assert.equal(env.weeklyCapKm, 16.5, '周增幅上限 10%');
+  assert.equal(env.sessions, 2, '"两个晚上" 要能解析中文数字');
+  assert.equal(env.injuryLimited, true, '膝盖不适应当命中伤病');
+
+  const beginner = buildEnvelope([]);
+  assert.equal(beginner.baselineKm, 0);
+  assert.equal(beginner.weeklyCapKm, 10, '无记录时按每周 10 公里起步');
+  assert.equal(beginner.injuryLimited, false);
+
+  const slots = buildSlots(env);
+  assert.equal(slots.length, 3);
+  assert.equal(slots[0].title, '低冲击有氧', '有伤病时不该开跑');
+
+  // 模型擅自改数字，必须被骨架覆盖
+  const merged = validateSlots(
+    slots.map((s) => ({
+      id: s.id,
+      why: `${s.title}安排在这个时间，理由说得足够具体清楚`,
+      alternative: '替代方案',
+      minutes: 999,
+    })),
+    slots,
+  );
+  assert.ok(merged, '字段齐全时应当通过校验');
+  assert.equal(merged[0].minutes, slots[0].minutes, '分钟数必须来自骨架');
+  assert.equal(validateSlots([{ id: 'main', why: '太短', alternative: '' }], slots), null, '缺卡片应当判无效');
+  step('建议规则：跑量上限 / 伤病降级 / 数字不可篡改');
+}
+
+/** 建议接口：生成 → 采纳 → 埋点。 */
+async function testAdviceApi() {
+  const adviceDb = path.join(HERE, '..', 'data', `smoke-advice-${Date.now()}.db`);
+
+  const seed = await openStore(adviceDb);
+  seed.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  seed.run(
+    `insert into profile_facts(user_id, domain, key, value, confidence, source, evidence, status, valid_from, updated_at)
+     values (1, 'exercise', 'routine', '每周跑 3 次，每次 5 公里', 0.9, 'chat', '我每周跑三次', 'active', ?, ?)`,
+    [new Date().toISOString(), new Date().toISOString()],
+  );
+  seed.save();
+  seed.close();
+
+  const stub = {
+    name: 'stub-advice',
+    model: 'stub',
+    async available() {
+      return { ok: true, models: ['stub'] };
+    },
+    async *stream() {
+      yield '未使用';
+    },
+    async complete() {
+      return JSON.stringify({
+        slots: [
+          { id: 'main', why: '你有膝盖不适的记录，先用低冲击有氧替代跑跳。', alternative: '关节疼就换成拉伸。' },
+          { id: 'support', why: '恢复性的一次，不追求距离，只看是否放松。', alternative: '酸痛就休息。' },
+          { id: 'stretch', why: '把拉伸固定成睡前动作，比想起来才做更容易坚持。', alternative: '只做小腿和髋部。' },
+        ],
+      });
+    },
+  };
+
+  const { server, store, url } = await startServer({
+    port: 0,
+    provider: stub,
+    dbFile: adviceDb,
+    extractor: null,
+  });
+
+  try {
+    const created = await post(`${url}/api/advice/generate`, {});
+    assert.equal(created.advice.slots.length, 3);
+    // 15 公里基线 → 上限 16.5 公里 → 3 次 → 16.5/3×7 ≈ 38.5 → 39 分钟
+    assert.equal(created.advice.slots[0].minutes, 39, '时长必须来自规则层');
+    assert.match(created.advice.slots[0].why, /膝盖/, '模型写的 why 应当被采用');
+
+    const accepted = await post(`${url}/api/advice/${created.advice.id}/feedback`, { action: 'accept' });
+    assert.equal(accepted.status, 'accepted');
+    assert.equal(accepted.metrics.accepted, 1);
+    assert.equal(accepted.metrics.adoptionRate, 1);
+
+    const list = await get(`${url}/api/advice`);
+    assert.equal(list.items[0].status, 'accepted');
+    assert.ok(list.metrics.generated >= 1);
+    step('建议接口：生成 / 采纳 / 采纳率埋点');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(adviceDb, { force: true });
+    fs.rmSync(`${adviceDb}.tmp`, { force: true });
+  }
 }
 
 /** 复读守卫：用 stub provider 按剧本出牌，覆盖"重复上一条"和"搬来更早的旧回答"两种情况。 */

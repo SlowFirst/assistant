@@ -1,0 +1,95 @@
+// 建议生成：规则算骨架，模型写措辞，最后用骨架覆盖数字。
+import { buildEnvelope, buildSlots, validateSlots } from './rules.mjs';
+import { saveAdvice, weekKey } from './store.mjs';
+
+export async function generateRunAdvice({ store, userId, provider, now = new Date() }) {
+  const facts = store.all(
+    "select domain, key, value, evidence from profile_facts where user_id = ? and status = 'active'",
+    [userId],
+  );
+
+  const envelope = buildEnvelope(facts, { now });
+  const skeleton = buildSlots(envelope);
+  const phrased = await phraseSlots({ provider, skeleton, facts, envelope });
+  const slots = validateSlots(phrased, skeleton, envelope) ?? skeleton;
+
+  if (phrased && slots === skeleton) {
+    console.warn('[advice] 措辞未通过校验，改用默认文案：', JSON.stringify(phrased).slice(0, 240));
+  }
+
+  const payload = {
+    kind: 'run_week',
+    title: envelope.injuryLimited ? '本周保守计划' : '本周运动计划',
+    week: weekKey(now),
+    envelope,
+    slots,
+    // 让卡片能自证"为什么是这个量"
+    basis: envelope.rationale,
+  };
+
+  const id = saveAdvice(store, userId, {
+    kind: 'run_week',
+    weekKey: payload.week,
+    payload,
+    context: { facts: facts.length, baselineKm: envelope.baselineKm },
+    now: now.toISOString(),
+  });
+
+  return { id, ...payload };
+}
+
+/** 让模型改写每张卡的 why / alternative；失败就保留骨架里的默认措辞。 */
+export async function phraseSlots({ provider, skeleton, facts, envelope }) {
+  if (!provider?.complete) return null;
+
+  const factLines = facts
+    .filter((f) => ['exercise', 'health', 'basics', 'goals'].includes(f.domain))
+    .map((f) => `- ${f.domain}.${f.key}: ${f.value}`)
+    .join('\n');
+
+  const messages = [
+    {
+      role: 'system',
+      content: `你是运动教练。给你几张已经定好参数（时长、强度、日期）的训练卡片，你只负责写"为什么"和"替代方案"。
+
+规则：
+1. 时长、强度、日期一个字都不能改，也不要编造新的数字。
+2. why 不超过 40 字，要引用用户的具体情况，不要空泛鼓励。
+3. 不做医学诊断，不承诺效果，不提药物。
+4. 中文，直接说，不要"亲爱的"这类客套。
+
+输出 JSON：{"slots":[{"id":"...","why":"...","alternative":"..."}]}`,
+    },
+    {
+      role: 'user',
+      content: `用户信息：\n${factLines || '（暂无）'}\n\n本周上限：${envelope.weeklyCapKm} 公里；每次约 ${envelope.minutesPerSession} 分钟。\n\n卡片：\n${JSON.stringify(
+        skeleton.map((s) => ({ id: s.id, title: s.title, when: s.when, minutes: s.minutes, intensity: s.intensity })),
+        null,
+        2,
+      )}`,
+    },
+  ];
+
+  try {
+    const raw = await provider.complete(messages, { json: true, temperature: 0.4, maxTokens: 400 });
+    return parseSlots(raw);
+  } catch (error) {
+    console.warn('[advice] 措辞生成失败，用默认文案:', error.message);
+    return null;
+  }
+}
+
+function parseSlots(raw) {
+  if (!raw) return null;
+  const text = String(raw).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '');
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+
+  try {
+    const data = JSON.parse(text.slice(start, end + 1));
+    return Array.isArray(data.slots) ? data.slots : null;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>本周计划 · 小助</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="advice-body">
+    <main class="advice-wrap">
+      <header class="advice-head">
+        <div>
+          <h1 id="title">本周计划</h1>
+          <p class="advice-sub" id="basis"></p>
+        </div>
+        <div class="advice-actions">
+          <button id="generate" class="ghost" type="button">生成 / 刷新</button>
+          <a class="ghost" href="/">回到聊天</a>
+        </div>
+      </header>
+
+      <div id="metrics" class="metrics" hidden></div>
+      <div id="cards" class="cards"></div>
+      <p id="empty" class="advice-empty" hidden>
+        还没有计划。点右上角「生成」，我会按你的档案算一个本周的运动安排。
+      </p>
+
+      <section id="history" class="history"></section>
+    </main>
+
+    <script type="module" src="/advice.js"></script>
+  </body>
+</html>

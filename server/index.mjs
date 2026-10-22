@@ -10,6 +10,8 @@ import { createOllamaProvider } from '../core/llm/ollama.mjs';
 import { createOpenAiProvider } from '../core/llm/openai.mjs';
 import { listConversations, createConversation, getMessages, runChatTurn, findConversation } from '../core/chat.mjs';
 import { createLlmExtractor } from '../core/extract.mjs';
+import { generateRunAdvice } from '../core/advice/run.mjs';
+import { listAdvice, recordFeedback, metrics as adviceMetrics } from '../core/advice/store.mjs';
 import {
   findUserByToken,
   isConfigured,
@@ -42,14 +44,14 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
 };
 
-export function createApp({ store, provider, extractor = null }) {
+export function createApp({ store, provider, extractor = null, adviceProvider = null }) {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
 
     try {
       if (pathname.startsWith('/api/')) {
-        await handleApi(req, res, { store, provider, extractor, pathname });
+        await handleApi(req, res, { store, provider, extractor, adviceProvider, pathname });
         return;
       }
       serveStatic(res, pathname);
@@ -61,7 +63,7 @@ export function createApp({ store, provider, extractor = null }) {
   });
 }
 
-async function handleApi(req, res, { store, provider, extractor, pathname }) {
+async function handleApi(req, res, { store, provider, extractor, adviceProvider, pathname }) {
   if (req.method === 'GET' && pathname === '/api/health') {
     const llm = await provider.available();
     return sendJson(res, 200, {
@@ -173,6 +175,33 @@ async function handleApi(req, res, { store, provider, extractor, pathname }) {
       if (!deleteFact(store, user.id, id)) return sendJson(res, 404, { error: '事实不存在' });
       return sendJson(res, 200, { profile: snapshot(store, user.id) });
     }
+  }
+
+  // --- 建议与埋点 ---
+  if (req.method === 'GET' && pathname === '/api/advice') {
+    return sendJson(res, 200, { items: listAdvice(store, user.id), metrics: adviceMetrics(store, user.id) });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/advice/generate') {
+    const body = await readJson(req);
+    if (body.kind && body.kind !== 'run_week') {
+      return sendJson(res, 400, { error: `暂不支持的建议类型：${body.kind}` });
+    }
+    try {
+      const advice = await generateRunAdvice({ store, userId: user.id, provider: adviceProvider ?? provider });
+      return sendJson(res, 201, { advice, metrics: adviceMetrics(store, user.id) });
+    } catch (error) {
+      return sendJson(res, 502, { error: describeError(error) });
+    }
+  }
+
+  const adviceFeedbackMatch = pathname.match(/^\/api\/advice\/(\d+)\/feedback$/);
+  if (req.method === 'POST' && adviceFeedbackMatch) {
+    const id = Number(adviceFeedbackMatch[1]);
+    const body = await readJson(req);
+    const status = recordFeedback(store, user.id, id, String(body.action ?? ''), body.note);
+    if (!status) return sendJson(res, 404, { error: '建议不存在' });
+    return sendJson(res, 200, { status, metrics: adviceMetrics(store, user.id) });
   }
 
   return sendJson(res, 404, { error: `没有这个接口：${req.method} ${pathname}` });
@@ -349,20 +378,28 @@ function readJson(req, limit = 1_000_000) {
   });
 }
 
+/**
+ * 辅助任务（抽取 / 建议措辞）用的模型：默认指向抽取那个 3B，因为它指令遵循更好，
+ * 而且这两件事都在关键路径之外，慢一点没关系。
+ */
+function createAuxProvider(provider, { modelEnv = 'ASSISTANT_EXTRACT_MODEL', baseEnv = 'ASSISTANT_EXTRACT_BASE' } = {}) {
+  // mock 或测试用的 stub：没有第二套模型可用，直接复用
+  if (!['ollama', 'openai'].includes(provider.name)) return provider;
+
+  if (provider.name === 'openai') {
+    const model = process.env[modelEnv] || process.env.ASSISTANT_EXTRACT_MODEL || provider.model;
+    const baseUrl = process.env[baseEnv] || process.env.ASSISTANT_EXTRACT_BASE || process.env.ASSISTANT_OPENAI_BASE;
+    return createOpenAiProvider({ model, baseUrl });
+  }
+
+  const model = process.env[modelEnv] || process.env.ASSISTANT_EXTRACT_MODEL || 'qwen2.5:1.5b-instruct';
+  return createOllamaProvider({ model });
+}
+
 /** 默认抽取器：Ollama 用单独的小模型（1.5B），openai 兼容服务复用同一端点。 */
 function createDefaultExtractor(provider) {
   if (process.env.ASSISTANT_EXTRACT === 'off') return null;
-  if (provider.name === 'mock') return createLlmExtractor({ provider });
-
-  if (provider.name === 'openai') {
-    const model = process.env.ASSISTANT_EXTRACT_MODEL || provider.model;
-    // 抽取可以指向另一个端口上的更大模型：慢一点但不占对话的关键路径
-    const baseUrl = process.env.ASSISTANT_EXTRACT_BASE || process.env.ASSISTANT_OPENAI_BASE;
-    return createLlmExtractor({ provider: createOpenAiProvider({ model, baseUrl }) });
-  }
-
-  const model = process.env.ASSISTANT_EXTRACT_MODEL || 'qwen2.5:1.5b-instruct';
-  return createLlmExtractor({ provider: createOllamaProvider({ model }) });
+  return createLlmExtractor({ provider: createAuxProvider(provider) });
 }
 
 export async function startServer({
@@ -374,7 +411,11 @@ export async function startServer({
 } = {}) {
   const store = await openStore(dbFile);
   const resolvedExtractor = extractor === null ? null : (extractor ?? createDefaultExtractor(provider));
-  const server = createApp({ store, provider, extractor: resolvedExtractor });
+  const adviceProvider = createAuxProvider(provider, {
+    modelEnv: 'ASSISTANT_ADVICE_MODEL',
+    baseEnv: 'ASSISTANT_ADVICE_BASE',
+  });
+  const server = createApp({ store, provider, extractor: resolvedExtractor, adviceProvider });
 
   // 端口被占用时给一句能照做的提示，而不是抛一串 EADDRINUSE 栈
   await new Promise((resolve, reject) => {
