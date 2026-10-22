@@ -56,6 +56,23 @@
 
 采纳率定义：`accepted / (accepted + rejected)`，只统计用户明确表过态的；`shown` 未处理的不计入。
 
+## 定时推送
+
+默认**每周五 20:00** 自动生成下一周的计划，服务启动时会先补一次（关着机错过周五，开机后仍会生成）。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `ASSISTANT_ADVICE_AUTO` | `on` | 设 `off` 关闭定时生成 |
+| `ASSISTANT_ADVICE_WEEKDAY` | `5` | 周几生成（1=周一 … 7=周日） |
+| `ASSISTANT_ADVICE_TIME` | `20:00` | 生成时刻 |
+
+生成后会有两条提醒路径：
+
+1. **聊天页顶部提示条**：「本周计划已生成 · 去看看」，点进去即标记已读；
+2. **`/advice.html`**：打开页面自动标记已读。
+
+**这不是系统级推送**。浏览器在页面关掉后没有可靠的本地推送能力（要 Service Worker + VAPID，iOS 还限制极严），所以现在是"生成即准备好，你打开就看到"。真要做到锁屏推送，得接一个外部通道（Telegram/微信/邮件），那是另一件事。
+
 ## P1 怎么用
 
 1. `npm start` 打开界面，随便聊几句，例如：「我一般一点睡八点起」「我不能吃辣」「每周大概能空两个晚上」。
@@ -214,7 +231,7 @@ web/app.js            聊天界面与 SSE 消费
 web/profile.js        「我了解到的你」面板：编辑/删除/确认
 web/login.html/js     登录页
 scripts/doctor.mjs    环境体检
-scripts/smoke.mjs     端到端冒烟（20 项检查，含鉴权、隔离、建议）
+scripts/smoke.mjs     端到端冒烟（21 项检查，含鉴权、隔离、建议、定时）
 scripts/extract-eval.mjs  抽取质量评估（5 段真实语气对话）
 scripts/start-all.ps1     一键起两个模型 + 应用
 scripts/create-user.mjs   生成/轮换访问令牌
@@ -243,6 +260,8 @@ scripts/create-user.mjs   生成/轮换访问令牌
 | GET | `/api/advice` | 建议列表 + 采纳埋点 |
 | POST | `/api/advice/generate` | 生成本周运动计划 |
 | POST | `/api/advice/:id/feedback` | 采纳 / 不要 / 换一个 |
+| GET | `/api/advice/unseen` | 未读提醒 |
+| POST | `/api/advice/:id/seen` | 标记已读 |
 
 ---
 

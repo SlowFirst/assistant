@@ -29,6 +29,11 @@ async function load() {
   renderMetrics(data.metrics);
   renderPlan(latest);
   renderHistory(data.items.filter((item) => item !== latest));
+
+  // 打开页面就算看过了，聊天页那条未读提示会自动消失
+  if (latest && !latest.seen_at) {
+    api(`/api/advice/${latest.id}/seen`, { method: 'POST' }).catch(() => {});
+  }
 }
 
 async function generate() {

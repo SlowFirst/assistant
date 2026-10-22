@@ -10,6 +10,7 @@ import { createMockProvider } from '../core/llm/mock.mjs';
 import { openStore } from '../db/index.mjs';
 import { hashToken } from '../core/auth.mjs';
 import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
+import { dueAt, isDue, nextRunAt, parseSchedule } from '../core/advice/schedule.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = path.join(HERE, '..', 'data', `smoke-${Date.now()}.db`);
@@ -235,6 +236,7 @@ async function main() {
 
   // --- 建议引擎 ---
   testAdviceRules();
+  testAdviceSchedule();
   await testAdviceApi();
 
   console.log(`\n全部通过（${passed} 项检查）`);
@@ -277,6 +279,31 @@ function testAdviceRules() {
   assert.equal(merged[0].minutes, slots[0].minutes, '分钟数必须来自骨架');
   assert.equal(validateSlots([{ id: 'main', why: '太短', alternative: '' }], slots), null, '缺卡片应当判无效');
   step('建议规则：跑量上限 / 伤病降级 / 数字不可篡改');
+}
+
+/** 定时策略：触发日、是否到点、下一次。 */
+function testAdviceSchedule() {
+  const schedule = parseSchedule({});
+  assert.equal(schedule.enabled, true);
+  assert.equal(schedule.weekday, 5, '默认周五');
+  assert.equal(schedule.hour, 20);
+  assert.equal(schedule.minute, 0);
+
+  const due = dueAt(new Date(2026, 9, 21, 12, 0), schedule);
+  assert.equal(due.getDay(), 5, '触发时刻应当落在周五');
+  assert.equal(due.getHours(), 20);
+
+  const before = new Date(due.getTime() - 60_000);
+  const after = new Date(due.getTime() + 60_000);
+  assert.equal(isDue(before, schedule), false, '到点前一分钟不该触发');
+  assert.equal(isDue(after, schedule), true, '到点后应当触发');
+  assert.equal(nextRunAt(before, schedule).getTime(), due.getTime());
+  assert.equal(nextRunAt(after, schedule).getTime(), due.getTime() + 7 * 86400_000, '过了本周就排到下周');
+
+  const off = parseSchedule({ ASSISTANT_ADVICE_AUTO: 'off' });
+  assert.equal(off.enabled, false);
+
+  step('定时策略：周五 20:00 / 到点判断 / 下周排期');
 }
 
 /** 建议接口：生成 → 采纳 → 埋点。 */
@@ -335,7 +362,15 @@ async function testAdviceApi() {
     const list = await get(`${url}/api/advice`);
     assert.equal(list.items[0].status, 'accepted');
     assert.ok(list.metrics.generated >= 1);
-    step('建议接口：生成 / 采纳 / 采纳率埋点');
+
+    // 未读提醒：生成后未读 → 标记已读后消失
+    const unseen = await get(`${url}/api/advice/unseen`);
+    assert.ok(unseen.advice, '刚生成的计划应当是未读');
+    await post(`${url}/api/advice/${unseen.advice.id}/seen`, {});
+    const afterSeen = await get(`${url}/api/advice/unseen`);
+    assert.equal(afterSeen.advice, null, '标记已读后不该再有未读');
+
+    step('建议接口：生成 / 采纳 / 采纳率埋点 / 未读提醒');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();

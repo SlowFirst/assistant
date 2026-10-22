@@ -11,7 +11,8 @@ import { createOpenAiProvider } from '../core/llm/openai.mjs';
 import { listConversations, createConversation, getMessages, runChatTurn, findConversation } from '../core/chat.mjs';
 import { createLlmExtractor } from '../core/extract.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
-import { listAdvice, recordFeedback, metrics as adviceMetrics } from '../core/advice/store.mjs';
+import { listAdvice, recordFeedback, metrics as adviceMetrics, latestUnseen, markSeen } from '../core/advice/store.mjs';
+import { startAdviceScheduler } from '../core/advice/scheduler.mjs';
 import {
   findUserByToken,
   isConfigured,
@@ -180,6 +181,17 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
   // --- 建议与埋点 ---
   if (req.method === 'GET' && pathname === '/api/advice') {
     return sendJson(res, 200, { items: listAdvice(store, user.id), metrics: adviceMetrics(store, user.id) });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/advice/unseen') {
+    return sendJson(res, 200, { advice: latestUnseen(store, user.id) });
+  }
+
+  const seenMatch = pathname.match(/^\/api\/advice\/(\d+)\/seen$/);
+  if (req.method === 'POST' && seenMatch) {
+    const id = Number(seenMatch[1]);
+    if (!markSeen(store, user.id, id)) return sendJson(res, 404, { error: '建议不存在' });
+    return sendJson(res, 200, { ok: true });
   }
 
   if (req.method === 'POST' && pathname === '/api/advice/generate') {
@@ -429,7 +441,14 @@ export async function startServer({
     server.listen(port, host, resolve);
   });
 
-  return { server, store, provider, extractor: resolvedExtractor, url: `http://${host}:${server.address().port}` };
+  return {
+    server,
+    store,
+    provider,
+    extractor: resolvedExtractor,
+    adviceProvider,
+    url: `http://${host}:${server.address().port}`,
+  };
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
@@ -478,11 +497,13 @@ if (isMain) {
     process.exit(1);
   }
 
-  const { url, provider, store, extractor } = await startServer();
+  const { url, provider, store, extractor, adviceProvider } = await startServer();
   console.log(`小助已启动: ${url}`);
   console.log(`provider: ${provider.name} / ${provider.model}`);
   console.log(`抽取:     ${extractor ? (provider.name === 'mock' ? 'mock 关键词（仅演示）' : process.env.ASSISTANT_EXTRACT_MODEL || 'qwen2.5:1.5b-instruct') : '已关闭'}`);
   console.log(`数据库:   ${DATA_FILE}（${store.get('select count(*) as n from messages').n} 条消息）`);
+
+  const scheduler = startAdviceScheduler({ store, provider: adviceProvider ?? provider });
 
   const user = store.get('select id, name from users order by id limit 1');
   if (!isConfigured(store)) {
@@ -495,6 +516,7 @@ if (isMain) {
   }
 
   const shutdown = () => {
+    scheduler.stop();
     store.close();
     fs.rmSync(LOCK_FILE, { force: true });
     process.exit(0);

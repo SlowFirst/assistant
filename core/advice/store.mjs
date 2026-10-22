@@ -25,7 +25,7 @@ export function saveAdvice(store, userId, { kind, weekKey: week, payload, contex
 export function listAdvice(store, userId, limit = 10) {
   return store
     .all(
-      `select id, kind, week_key, generated_at, payload, status, feedback, feedback_note, acted_at
+      `select id, kind, week_key, generated_at, payload, status, feedback, feedback_note, acted_at, seen_at
          from advice where user_id = ? order by id desc limit ?`,
       [userId, limit],
     )
@@ -35,6 +35,23 @@ export function listAdvice(store, userId, limit = 10) {
 export function getAdvice(store, userId, id) {
   const row = store.get('select * from advice where id = ? and user_id = ?', [id, userId]);
   return row ? hydrate(row) : null;
+}
+
+/** 未读提醒：定时生成的计划，用户还没看过。 */
+export function latestUnseen(store, userId) {
+  const row = store.get(
+    'select * from advice where user_id = ? and seen_at is null order by id desc limit 1',
+    [userId],
+  );
+  return row ? hydrate(row) : null;
+}
+
+export function markSeen(store, userId, id) {
+  const row = store.get('select id from advice where id = ? and user_id = ?', [id, userId]);
+  if (!row) return false;
+  store.run('update advice set seen_at = ? where id = ? and seen_at is null', [new Date().toISOString(), id]);
+  store.save();
+  return true;
 }
 
 /** action: accept | reject | swap */

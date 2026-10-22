@@ -12,6 +12,7 @@ const el = {
   badge: $('provider-badge'),
   status: $('llm-status'),
   banner: $('banner'),
+  notice: $('notice'),
   dbStat: $('db-stat'),
   newChat: $('new-chat'),
   user: $('user-name'),
@@ -37,6 +38,7 @@ async function init() {
   await loadMe();
   await loadConversations();
   await profile.refresh();
+  await checkUnseenAdvice();
 
   const saved = Number(localStorage.getItem('assistant.lastConversation'));
   const target = state.conversations.find((c) => c.id === saved) ?? state.conversations[0];
@@ -51,6 +53,34 @@ async function loadMe() {
     el.user.textContent = user?.name ? `${user.name}` : '';
   } catch {
     /* 未登录时 api() 已经跳转 */
+  }
+}
+
+/** 定时生成的计划还没看过，就在聊天页顶部提示一条。 */
+async function checkUnseenAdvice() {
+  try {
+    const { advice } = await api('/api/advice/unseen');
+    if (!advice) {
+      el.notice.hidden = true;
+      return;
+    }
+
+    el.notice.hidden = false;
+    el.notice.replaceChildren();
+
+    const text = document.createElement('span');
+    text.textContent = `本周计划已生成${advice.week_key ? `（${advice.week_key}）` : ''}`;
+
+    const link = document.createElement('a');
+    link.href = '/advice.html';
+    link.textContent = '去看看';
+    link.addEventListener('click', () => {
+      api(`/api/advice/${advice.id}/seen`, { method: 'POST' }).catch(() => {});
+    });
+
+    el.notice.append(text, link);
+  } catch {
+    /* 忽略：没登录或接口不可用时不影响聊天 */
   }
 }
 
