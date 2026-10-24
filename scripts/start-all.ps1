@@ -32,15 +32,39 @@ $services = @(
   @{ name = 'extract'; port = 11436; model = (Join-Path $ModelDir 'qwen2.5-3b-instruct-q4_k_m.gguf') }
 )
 
+function Test-Port {
+  param([int]$Port)
+  try {
+    $null = Invoke-RestMethod ("http://127.0.0.1:{0}/v1/models" -f $Port) -TimeoutSec 2
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 foreach ($svc in $services) {
   $pidFile = Join-Path $logDir ($svc.name + '.pid')
 
+  # 只看 pid 存活会误判：pid 可能已被别的进程复用，或者进程活着但模型没加载完
+  if (Test-Port $svc.port) {
+    Write-Host ("[{0}] 端口 {1} 已就绪，跳过" -f $svc.name, $svc.port)
+    continue
+  }
+
   if (Test-Path $pidFile) {
-    $old = Get-Content $pidFile -ErrorAction SilentlyContinue
-    if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
-      Write-Host ("[{0}] 已在运行 pid={1}，跳过" -f $svc.name, $old)
-      continue
+    $old = Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
+    $oldProc = if ($old) { Get-Process -Id $old -ErrorAction SilentlyContinue } else { $null }
+
+    # pid 会被复用：确认它真的是 llama-server 才停
+    if ($oldProc -and $oldProc.ProcessName -eq 'llama-server') {
+      Write-Host ("[{0}] pid {1} 还活着但端口 {2} 没响应，重启它" -f $svc.name, $old, $svc.port)
+      Stop-Process -Id $old -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Seconds 1
+    } elseif ($oldProc) {
+      Write-Host ("[{0}] pid {1} 现在是 {2}，不是模型进程，忽略" -f $svc.name, $old, $oldProc.ProcessName)
     }
+
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
   }
 
   if (-not (Test-Path $svc.model)) {
@@ -76,9 +100,28 @@ foreach ($svc in $services) {
 if ($NoApp) { return }
 
 $appPid = Join-Path $logDir 'app.pid'
-if ((Test-Path $appPid) -and (Get-Process -Id (Get-Content $appPid) -ErrorAction SilentlyContinue)) {
-  Write-Host "[app] 已在运行，跳过"
+
+$appHealthy = $false
+try {
+  $null = Invoke-RestMethod 'http://127.0.0.1:8787/api/health' -TimeoutSec 2
+  $appHealthy = $true
+} catch {
+  $appHealthy = $false
+}
+
+if ($appHealthy) {
+  Write-Host '[app] 已在运行，跳过'
   return
+}
+
+if (Test-Path $appPid) {
+  $old = Get-Content $appPid -ErrorAction SilentlyContinue
+  if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
+    Write-Host ("[app] pid {0} 还活着但端口没响应，重启它" -f $old)
+    Stop-Process -Id $old -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+  }
+  Remove-Item $appPid -Force -ErrorAction SilentlyContinue
 }
 
 $env:ASSISTANT_LLM = 'openai'

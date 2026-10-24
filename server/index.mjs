@@ -57,7 +57,7 @@ export function createApp({ store, provider, extractor = null, adviceProvider = 
       }
       serveStatic(res, pathname);
     } catch (error) {
-      if (!res.headersSent) sendJson(res, 500, { error: describeError(error) });
+      if (!res.headersSent) sendJson(res, 500, { error: describeError(error, provider) });
       else res.end();
       console.error('[server] 未处理异常:', error);
     }
@@ -308,7 +308,7 @@ async function handleChat(req, res, { store, provider, extractor, userId, conver
       onDelta: (delta) => send('delta', { text: delta }),
     });
 
-    if (result.failure) send('error', { message: describeError(result.failure) });
+    if (result.failure) send('error', { message: describeError(result.failure, provider) });
     send('done', {
       userMessageId: result.userMessageId,
       assistantMessageId: result.assistantMessageId,
@@ -347,7 +347,7 @@ async function handleChat(req, res, { store, provider, extractor, userId, conver
       }
     }
   } catch (error) {
-    send('error', { message: describeError(error) });
+    send('error', { message: describeError(error, provider) });
   } finally {
     if (!res.writableEnded) res.end();
   }

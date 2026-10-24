@@ -8,6 +8,7 @@ export function createOllamaProvider({ host = DEFAULT_HOST, model = DEFAULT_MODE
   return {
     name: 'ollama',
     model,
+    baseUrl: host,
 
     async listModels() {
       try {

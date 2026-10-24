@@ -11,13 +11,26 @@ export function createProvider(env = process.env) {
   throw new Error(`未知的 ASSISTANT_LLM：${kind}（可选 ollama / openai / mock）`);
 }
 
-export function describeError(error) {
+/**
+ * 把底层报错翻译成能照做的提示。
+ * 一定要带上实际在用的是哪个 provider / 哪个地址——否则"连不上 Ollama:11434"
+ * 会在用 llama.cpp 的时候把人带偏。
+ */
+export function describeError(error, provider = null) {
   const message = String(error?.message ?? error);
-  if (/ECONNREFUSED|fetch failed/i.test(message)) {
-    return '连不上 Ollama（127.0.0.1:11434）。先运行 `ollama serve`，或临时用 ASSISTANT_LLM=mock 启动。';
+  const where = provider?.baseUrl ? `${provider.name} @ ${provider.baseUrl}` : provider?.name ?? '模型服务';
+
+  if (/ECONNREFUSED|fetch failed|连接被拒绝/i.test(message)) {
+    if (provider?.name === 'ollama') {
+      return `连不上模型服务（${where}）。先运行 \`ollama serve\`，或改用 scripts\\start-all.ps1 起本地模型。`;
+    }
+    return `连不上模型服务（${where}）。检查 models 是否起好：scripts\\start-all.ps1，或看 logs\\chat.err.log。`;
   }
-  if (/model .* not found|pull model/i.test(message)) {
-    return `模型不存在。先运行 \`ollama pull ${message.match(/model "([^"]+)"/)?.[1] ?? 'qwen2.5:7b-instruct-q4_K_M'}\`。`;
+
+  if (/model .* not found|pull model|不存在的模型/i.test(message)) {
+    const name = message.match(/model ['"]?([^'"\s]+)['"]?/i)?.[1];
+    return `模型不存在（${where}）${name ? `：${name}` : ''}。检查 start-all.ps1 里的 -m 路径，或先下载模型。`;
   }
+
   return message;
 }

@@ -18,6 +18,7 @@ export function createOpenAiProvider({ baseUrl = DEFAULT_BASE, model = DEFAULT_M
   return {
     name: 'openai',
     model,
+    baseUrl,
 
     async listModels() {
       const res = await fetch(`${baseUrl}/models`, {
