@@ -56,32 +56,42 @@ async function loadMe() {
   }
 }
 
-/** 定时生成的计划还没看过，就在聊天页顶部提示一条。 */
+/** 顶部提示条：优先催上周回访，其次才是新计划未读。 */
 async function checkUnseenAdvice() {
   try {
+    const pending = await api('/api/advice/checkin').catch(() => ({ advice: null }));
+    if (pending.advice) {
+      showNotice(`上周计划还没回访（${pending.advice.week_key ?? ''}）`, '去回访', null);
+      return;
+    }
+
     const { advice } = await api('/api/advice/unseen');
     if (!advice) {
       el.notice.hidden = true;
       return;
     }
 
-    el.notice.hidden = false;
-    el.notice.replaceChildren();
-
-    const text = document.createElement('span');
-    text.textContent = `本周计划已生成${advice.week_key ? `（${advice.week_key}）` : ''}`;
-
-    const link = document.createElement('a');
-    link.href = '/advice.html';
-    link.textContent = '去看看';
-    link.addEventListener('click', () => {
+    showNotice(`本周计划已生成${advice.week_key ? `（${advice.week_key}）` : ''}`, '去看看', () => {
       api(`/api/advice/${advice.id}/seen`, { method: 'POST' }).catch(() => {});
     });
-
-    el.notice.append(text, link);
   } catch {
     /* 忽略：没登录或接口不可用时不影响聊天 */
   }
+}
+
+function showNotice(text, label, onClick) {
+  el.notice.hidden = false;
+  el.notice.replaceChildren();
+
+  const span = document.createElement('span');
+  span.textContent = text;
+
+  const link = document.createElement('a');
+  link.href = '/advice.html';
+  link.textContent = label;
+  if (onClick) link.addEventListener('click', onClick);
+
+  el.notice.append(span, link);
 }
 
 async function refreshHealth() {

@@ -9,9 +9,20 @@ const el = {
   close: document.getElementById('profile-close'),
   bar: document.getElementById('profile-bar'),
   progress: document.getElementById('profile-progress'),
+  missing: document.getElementById('profile-missing'),
   pending: document.getElementById('profile-pending'),
   facts: document.getElementById('profile-facts'),
   empty: document.getElementById('profile-empty'),
+};
+
+// 补全时的输入提示：让用户知道这个字段该写什么
+const FIELD_HINTS = {
+  'diet.allergies': '例如：花生过敏；不吃香菜',
+  'health.injury_or_limit': '例如：右膝旧伤，不能跑跳',
+  'goals.primary': '例如：减 5 公斤',
+  'basics.weekly_free_time': '例如：工作日晚 8 点后、周末上午',
+  'money.weekly_budget': '例如：每周 500 元',
+  'exercise.routine': '例如：每周跑 3 次，每次 5 公里',
 };
 
 let data = { facts: [], pending: [], completeness: { covered: 0, total: 6, items: [], ready: false } };
@@ -42,6 +53,7 @@ export function apply(payload) {
 
 function render() {
   renderProgress();
+  renderMissing();
   renderPending();
   renderFacts();
 }
@@ -58,6 +70,102 @@ function renderProgress() {
 
   const next = items.find((item) => !item.done);
   el.progress.textContent = `已了解 ${covered}/${total} 项关键信息${next ? `，还差「${next.label}」` : ''}`;
+}
+
+/** 把缺失的关键字段变成可填的表单——硬约束靠表单比靠抽取准。 */
+function renderMissing() {
+  el.missing.replaceChildren();
+
+  const missing = data.completeness.items.filter((item) => !item.done);
+  if (!missing.length) {
+    el.missing.hidden = true;
+    return;
+  }
+
+  el.missing.hidden = false;
+
+  const title = document.createElement('div');
+  title.className = 'missing-title';
+  title.textContent = `还差 ${missing.length} 项，可以直接填`;
+  el.missing.append(title);
+
+  for (const item of missing) {
+    const row = document.createElement('div');
+    row.className = 'missing-row';
+
+    const label = document.createElement('span');
+    label.className = 'missing-label';
+    label.textContent = item.label;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mini';
+    button.textContent = '填写';
+    button.addEventListener('click', () => startFill(row, item, button));
+
+    row.append(label, button);
+    el.missing.append(row);
+  }
+}
+
+function startFill(row, item, trigger) {
+  if (row.querySelector('.missing-form')) return;
+
+  trigger.disabled = true;
+
+  const form = document.createElement('div');
+  form.className = 'missing-form';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 120;
+  input.placeholder = FIELD_HINTS[`${item.domain}.${item.key}`] ?? '写一句就行';
+  input.setAttribute('aria-label', item.label);
+
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'mini primary';
+  save.textContent = '保存';
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'mini';
+  cancel.textContent = '取消';
+
+  const submit = async () => {
+    const value = input.value.trim();
+    if (!value) {
+      input.focus();
+      return;
+    }
+    save.disabled = true;
+    try {
+      const result = await request('/api/profile/facts', {
+        method: 'POST',
+        body: { domain: item.domain, key: item.key, value },
+      });
+      apply(result.profile);
+      toast('已补上');
+    } catch (error) {
+      toast(`保存失败：${error.message}`);
+      save.disabled = false;
+    }
+  };
+
+  save.addEventListener('click', submit);
+  cancel.addEventListener('click', () => {
+    form.remove();
+    trigger.disabled = false;
+  });
+
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) submit();
+    if (event.key === 'Escape') cancel.click();
+  });
+
+  form.append(input, save, cancel);
+  row.append(form);
+  input.focus();
 }
 
 function renderPending() {

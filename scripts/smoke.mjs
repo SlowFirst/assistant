@@ -238,6 +238,7 @@ async function main() {
   testAdviceRules();
   testAdviceSchedule();
   await testAdviceApi();
+  await testManualFact();
 
   console.log(`\n全部通过（${passed} 项检查）`);
 }
@@ -260,6 +261,17 @@ function testAdviceRules() {
   assert.equal(beginner.baselineKm, 0);
   assert.equal(beginner.weeklyCapKm, 10, '无记录时按每周 10 公里起步');
   assert.equal(beginner.injuryLimited, false);
+
+  // 备孕/孕期：不推单车、时长压到 30 分钟内
+  const special = buildEnvelope([
+    { domain: 'exercise', key: 'routine', value: '每周跑 3 次，每次 5 公里' },
+    { domain: 'health', key: 'injury_or_limit', value: '膝盖不太好，正在备孕，不能长时间骑车' },
+  ]);
+  assert.equal(special.specialState, true, '应当识别出备孕');
+  const specialSlots = buildSlots(special);
+  assert.equal(specialSlots[0].title, '散步', '特殊情况只推散步');
+  assert.ok(specialSlots[0].minutes <= 30, '特殊情况单次不超过 30 分钟');
+  assert.ok(!/单车|骑行/.test(specialSlots[0].title + specialSlots[0].alternative), '特殊情况不推单车');
 
   const slots = buildSlots(env);
   assert.equal(slots.length, 3);
@@ -384,11 +396,84 @@ async function testAdviceApi() {
     assert.match(csvText, /^﻿?id,week,kind/, 'CSV 应当有表头');
 
     step('建议接口：生成 / 采纳 / 采纳率埋点 / 未读提醒');
+
+    // --- 完成回访：把这份计划的周次改成"很久以前"，模拟一周已过 ---
+    store.run("update advice set week_key = '2020-W01' where id = ?", [created.advice.id]);
+    store.save();
+
+    const pending = await get(`${url}/api/advice/checkin`);
+    assert.ok(pending.advice, '过期且已采纳的计划应当待回访');
+    assert.equal(pending.advice.id, created.advice.id);
+
+    const checked = await post(`${url}/api/advice/${created.advice.id}/checkin`, { result: 'done' });
+    assert.equal(checked.result, 'done');
+    assert.equal(checked.metrics.checkin.done, 1);
+    assert.equal(checked.metrics.executionRate, 1, '做完了 → 执行率 100%');
+
+    const afterCheckin = await get(`${url}/api/advice/checkin`);
+    assert.equal(afterCheckin.advice, null, '回访过就不该再提示');
+
+    step('完成回访：执行率');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(adviceDb, { force: true });
     fs.rmSync(`${adviceDb}.tmp`, { force: true });
+  }
+}
+
+/** 档案补全：手工写入一条事实。 */
+async function testManualFact() {
+  const db = path.join(HERE, '..', 'data', `smoke-manual-${Date.now()}.db`);
+
+  const seed = await openStore(db);
+  seed.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  seed.save();
+  seed.close();
+
+  const { server, store, url } = await startServer({
+    port: 0,
+    provider: createMockProvider({ delayMs: 0 }),
+    dbFile: db,
+    extractor: null,
+  });
+
+  try {
+    const before = await get(`${url}/api/profile`);
+    assert.equal(before.completeness.covered, 0, '新库应当没有关键字段');
+
+    const created = await post(`${url}/api/profile/facts`, {
+      domain: 'health',
+      key: 'injury_or_limit',
+      value: '右膝旧伤，不能跑跳',
+    });
+    assert.equal(created.fact.source, 'manual');
+    assert.equal(created.fact.confidence, 1);
+    assert.equal(created.profile.completeness.covered, 1, '补上后完成度应当 +1');
+
+    // 同字段再写一次：更新而不是新增一行
+    const again = await post(`${url}/api/profile/facts`, {
+      domain: 'health',
+      key: 'injury_or_limit',
+      value: '右膝旧伤，可以慢走',
+    });
+    assert.equal(again.fact.value, '右膝旧伤，可以慢走');
+    assert.equal(store.get("select count(*) as n from profile_facts where key = 'injury_or_limit'").n, 1);
+
+    // 非法字段应当被拒
+    const bad = await fetch(`${url}/api/profile/facts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ domain: 'health', key: '不存在的字段', value: 'x' }),
+    });
+    assert.equal(bad.status, 400, '不在白名单里的字段应当拒绝');
+
+    step('档案补全：手工写入 / 同字段更新 / 非法字段拒绝');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(db, { force: true });
+    fs.rmSync(`${db}.tmp`, { force: true });
   }
 }
 

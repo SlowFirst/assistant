@@ -15,7 +15,7 @@ const LIST_KEYS = new Set([
   'social.travel_preference',
 ]);
 
-import { DOMAIN_LABELS } from './extract.mjs';
+import { DOMAIN_LABELS, DOMAINS, STANDARD_KEYS } from './extract.mjs';
 
 export const KEY_LABELS = {
   'basics.sleep_schedule': '作息',
@@ -239,8 +239,46 @@ export function rejectFact(store, userId, id) {
   return true;
 }
 
-export function updateFact(store, userId, id, { value, confidence }) {
-  const fact = store.get('select * from profile_facts where id = ? and user_id = ?', [id, userId]);
+/**
+ * 手工写入一条事实（档案面板里「补全」用）。
+ * 手工值直接生效、置信度 1、来源标 manual——硬约束这类东西，表单比抽取准。
+ */
+export function setManualFact(store, userId, { domain, key, value }) {
+  const d = String(domain ?? '').trim().toLowerCase();
+  const k = String(key ?? '').trim().toLowerCase();
+  const v = String(value ?? '').trim();
+
+  if (!DOMAINS.includes(d)) throw Object.assign(new Error('未知的域'), { status: 400 });
+  if (!(STANDARD_KEYS[d] ?? []).includes(k)) throw Object.assign(new Error('未知的字段'), { status: 400 });
+  if (!v) throw Object.assign(new Error('内容不能为空'), { status: 400 });
+  if (v.length > 120) throw Object.assign(new Error('内容太长（上限 120 字）'), { status: 400 });
+
+  const now = new Date().toISOString();
+  const existing = store.get(
+    "select * from profile_facts where user_id = ? and domain = ? and key = ? and status = 'active' order by id desc limit 1",
+    [userId, d, k],
+  );
+
+  if (existing) {
+    store.run(
+      "update profile_facts set value = ?, confidence = 1, source = 'manual', evidence = NULL, updated_at = ? where id = ?",
+      [v, now, existing.id],
+    );
+    store.save();
+    return store.get('select * from profile_facts where id = ?', [existing.id]);
+  }
+
+  const id = store.run(
+    `insert into profile_facts(user_id, domain, key, value, confidence, source, evidence, status, valid_from, updated_at)
+     values (?, ?, ?, ?, 1, 'manual', NULL, 'active', ?, ?)`,
+    [userId, d, k, v, now, now],
+  ).lastInsertRowid;
+
+  store.save();
+  return store.get('select * from profile_facts where id = ?', [id]);
+}
+
+export function updateFact(store, userId, id, { value, confidence }) {  const fact = store.get('select * from profile_facts where id = ? and user_id = ?', [id, userId]);
   if (!fact) return null;
 
   const nextValue = value === undefined ? fact.value : String(value).trim();

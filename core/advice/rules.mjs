@@ -9,6 +9,7 @@ const TIMES_PER_WEEK = /(?:每周|一周|每星期|周)[^\d一二三四五六七
 const EVENINGS = /([一二三四五六七八九十两\d]+)\s*个?(?:晚上|次|天)/;
 
 const INJURY = /膝|踝|腰|肩|颈|伤|疼|痛|不适|手术|复发/;
+const SPECIAL_STATE = /备孕|怀孕|孕期|哺乳|孕中/;
 
 export function buildEnvelope(facts, { now = new Date() } = {}) {
   const value = (domain, key) => facts.find((f) => f.domain === domain && f.key === key)?.value ?? '';
@@ -21,6 +22,8 @@ export function buildEnvelope(facts, { now = new Date() } = {}) {
 
   const baselineKm = extractWeeklyKm(routine) ?? extractWeeklyKm(recentLoad) ?? 0;
   const injuryLimited = INJURY.test(injury);
+  // 备孕/孕期/哺乳：强度与时长都要更保守，且不该由我们替用户判断
+  const specialState = SPECIAL_STATE.test(injury);
   const sessions = clamp(extractSessions(freeTime) ?? (baselineKm > 0 ? 3 : 2), 1, 4);
   const weeklyCapKm = baselineKm > 0 ? round1(baselineKm * 1.1) : 10;
   const minutesPerSession = clamp(Math.round((weeklyCapKm / sessions) * 7), 15, 60);
@@ -32,10 +35,13 @@ export function buildEnvelope(facts, { now = new Date() } = {}) {
     minutesPerSession,
     injuryLimited,
     injuryNote: injury,
+    specialState,
     goal,
-    rationale: baselineKm > 0
-      ? `你目前每周约 ${baselineKm} 公里，本周上限按 10% 增幅算到 ${weeklyCapKm} 公里。`
-      : '你还没有稳定的跑量记录，先从每周 10 公里以内起步。',
+    rationale: specialState
+      ? '有备孕/孕期相关的限制，本周按最保守的强度排，具体强度请先和医生确认。'
+      : baselineKm > 0
+        ? `你目前每周约 ${baselineKm} 公里，本周上限按 10% 增幅算到 ${weeklyCapKm} 公里。`
+        : '你还没有稳定的跑量记录，先从每周 10 公里以内起步。',
     computedAt: now.toISOString(),
   };
 }
@@ -78,9 +84,20 @@ export function toNumber(token) {
 
 /** 生成计划骨架：数字与强度在这里定死，措辞留给模型。 */
 export function buildSlots(envelope) {
-  const { injuryLimited, minutesPerSession, weeklyCapKm, sessions } = envelope;
+  const { injuryLimited, minutesPerSession, weeklyCapKm, sessions, specialState } = envelope;
 
-  const main = injuryLimited
+  // 备孕/孕期：不推荐单车、跑跳这类可能受限的项目，只留散步和拉伸
+  const main = specialState
+    ? {
+        id: 'main',
+        title: '散步',
+        when: '周六',
+        minutes: clamp(minutesPerSession, 15, 30),
+        intensity: '能正常说话，不喘',
+        why: '有备孕/孕期相关的限制，先按最保守的强度来，走够时间就停。',
+        alternative: '任何不适就停；强度请先和医生确认。',
+      }
+    : injuryLimited
     ? {
         id: 'main',
         title: '低冲击有氧',
@@ -100,15 +117,25 @@ export function buildSlots(envelope) {
         alternative: '下雨或太累：换成室内快走 20 分钟，效果接近。',
       };
 
-  const support = {
-    id: 'support',
-    title: '轻活动',
-    when: '周日',
-    minutes: 20,
-    intensity: '轻松，微出汗即可',
-    why: `一周 ${sessions} 次里，这次是恢复性的，不追求量。`,
-    alternative: '如果周六跑完明显酸痛，这次改成散步或直接休息。',
-  };
+  const support = specialState
+    ? {
+        id: 'support',
+        title: '轻活动',
+        when: '周日',
+        minutes: 15,
+        intensity: '轻，微出汗',
+        why: '恢复性的一次，只求放松，不追求量。',
+        alternative: '累就直接休息，不用补。',
+      }
+    : {
+        id: 'support',
+        title: '轻活动',
+        when: '周日',
+        minutes: 20,
+        intensity: '轻松，微出汗即可',
+        why: `一周 ${sessions} 次里，这次是恢复性的，不追求量。`,
+        alternative: '如果周六跑完明显酸痛，这次改成散步或直接休息。',
+      };
 
   const stretch = {
     id: 'stretch',
@@ -163,7 +190,7 @@ export function validateSlots(slots, skeleton, envelope = null) {
   return result;
 }
 
-const PRIMARY_ACTIVITIES = ['跑', '走', '拉伸', '伸展', '游泳', '骑', '单车', '瑜伽'];
+const PRIMARY_ACTIVITIES = ['跑', '走', '散步', '拉伸', '伸展', '游泳', '骑', '单车', '瑜伽'];
 
 /**
  * 拦两类错误：

@@ -11,7 +11,16 @@ import { createOpenAiProvider } from '../core/llm/openai.mjs';
 import { listConversations, createConversation, getMessages, runChatTurn, findConversation } from '../core/chat.mjs';
 import { createLlmExtractor } from '../core/extract.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
-import { listAdvice, recordFeedback, metrics as adviceMetrics, latestUnseen, markSeen, toCsv } from '../core/advice/store.mjs';
+import {
+  listAdvice,
+  recordFeedback,
+  metrics as adviceMetrics,
+  latestUnseen,
+  markSeen,
+  toCsv,
+  pendingCheckin,
+  recordCheckin,
+} from '../core/advice/store.mjs';
 import { startAdviceScheduler } from '../core/advice/scheduler.mjs';
 import {
   findUserByToken,
@@ -29,6 +38,7 @@ import {
   updateFact,
   deleteFact,
   activeFactsForPrompt,
+  setManualFact,
 } from '../core/memory.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,9 +67,12 @@ export function createApp({ store, provider, extractor = null, adviceProvider = 
       }
       serveStatic(res, pathname);
     } catch (error) {
-      if (!res.headersSent) sendJson(res, 500, { error: describeError(error, provider) });
+      // 业务校验失败带 status（400/404），别一律报 500
+      const status = Number(error?.status) || 500;
+      if (!res.headersSent) sendJson(res, status, { error: describeError(error, provider) });
       else res.end();
-      console.error('[server] 未处理异常:', error);
+
+      if (status >= 500) console.error('[server] 未处理异常:', error);
     }
   });
 }
@@ -178,6 +191,13 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
     }
   }
 
+  // 档案补全：直接写一条手工事实（source=manual）
+  if (req.method === 'POST' && pathname === '/api/profile/facts') {
+    const body = await readJson(req);
+    const fact = setManualFact(store, user.id, body);
+    return sendJson(res, 201, { fact, profile: snapshot(store, user.id) });
+  }
+
   // --- 建议与埋点 ---
   if (req.method === 'GET' && pathname === '/api/advice') {
     return sendJson(res, 200, { items: listAdvice(store, user.id), metrics: adviceMetrics(store, user.id) });
@@ -199,6 +219,19 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
     });
     // BOM：让 Excel 正确识别中文
     return res.end(`\ufeff${csv}`);
+  }
+
+  if (req.method === 'GET' && pathname === '/api/advice/checkin') {
+    return sendJson(res, 200, { advice: pendingCheckin(store, user.id) });
+  }
+
+  const checkinMatch = pathname.match(/^\/api\/advice\/(\d+)\/checkin$/);
+  if (req.method === 'POST' && checkinMatch) {
+    const id = Number(checkinMatch[1]);
+    const body = await readJson(req);
+    const result = recordCheckin(store, user.id, id, String(body.result ?? ''));
+    if (!result) return sendJson(res, 404, { error: '建议不存在' });
+    return sendJson(res, 200, { result, metrics: adviceMetrics(store, user.id) });
   }
 
   const seenMatch = pathname.match(/^\/api\/advice\/(\d+)\/seen$/);

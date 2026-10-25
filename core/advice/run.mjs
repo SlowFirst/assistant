@@ -22,12 +22,16 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
 
   const payload = {
     kind: 'run_week',
-    title: envelope.injuryLimited ? '本周保守计划' : '本周运动计划',
+    title: envelope.specialState ? '本周保守计划' : envelope.injuryLimited ? '本周保守计划' : '本周运动计划',
     week,
     envelope,
     slots,
     // 让卡片能自证"为什么是这个量"
     basis: envelope.rationale,
+    // 特殊情况单独提示：不替用户判断，只提醒先确认
+    safety: envelope.specialState
+      ? '有备孕/孕期相关的限制：本计划按最保守方案给出，强度请先和医生确认。'
+      : null,
   };
 
   const completeness = completenessOf(facts);

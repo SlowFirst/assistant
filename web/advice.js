@@ -8,6 +8,7 @@ const el = {
   empty: document.getElementById('empty'),
   history: document.getElementById('history'),
   generate: document.getElementById('generate'),
+  checkin: document.getElementById('checkin'),
 };
 
 let latest = null;
@@ -35,6 +36,48 @@ async function load() {
   if (latest && !latest.seen_at) {
     api(`/api/advice/${latest.id}/seen`, { method: 'POST' }).catch(() => {});
   }
+
+  const checkin = await api('/api/advice/checkin').catch(() => ({ advice: null }));
+  renderCheckin(checkin.advice);
+}
+
+/** 上周的计划做完了没有——「采纳」不等于「做到」。 */
+function renderCheckin(advice) {
+  el.checkin.replaceChildren();
+
+  if (!advice) {
+    el.checkin.hidden = true;
+    return;
+  }
+
+  el.checkin.hidden = false;
+
+  const title = document.createElement('h2');
+  title.textContent = '上周的计划，完成得怎么样？';
+
+  const meta = document.createElement('p');
+  const slots = advice.payload?.slots ?? [];
+  const total = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);
+  meta.className = 'checkin-meta';
+  meta.textContent = `${advice.week_key ?? ''} · ${slots.length} 个动作 · 约 ${total} 分钟`;
+
+  const buttons = document.createElement('div');
+  buttons.className = 'checkin-actions';
+
+  for (const [result, label] of [
+    ['done', '都做了'],
+    ['partial', '做了一部分'],
+    ['none', '没做'],
+  ]) {
+    buttons.append(
+      actionButton(label, result === 'done' ? 'primary' : '', async () => {
+        await api(`/api/advice/${advice.id}/checkin`, { method: 'POST', body: { result } });
+        await load();
+      }),
+    );
+  }
+
+  el.checkin.append(title, meta, buttons);
 }
 
 async function generate() {
@@ -151,6 +194,13 @@ function renderPlan(item) {
 
   const slots = item.payload.slots ?? [];
   const totalMinutes = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);
+
+  if (item.payload.safety) {
+    const warn = document.createElement('p');
+    warn.className = 'plan-safety';
+    warn.textContent = item.payload.safety;
+    el.cards.append(warn);
+  }
 
   const summary = document.createElement('p');
   summary.className = 'plan-summary';

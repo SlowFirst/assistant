@@ -48,7 +48,7 @@ export function supersedeAdvice(store, id, now = new Date().toISOString()) {
 export function listAdvice(store, userId, limit = 10) {
   return store
     .all(
-      `select id, kind, week_key, generated_at, payload, status, feedback, feedback_note, acted_at, seen_at
+      `select id, kind, week_key, generated_at, payload, status, feedback, feedback_note, acted_at, seen_at, checkin, checkin_at
          from advice where user_id = ? order by id desc limit ?`,
       [userId, limit],
     )
@@ -67,6 +67,37 @@ export function latestUnseen(store, userId) {
     [userId],
   );
   return row ? hydrate(row) : null;
+}
+
+/**
+ * 上一周已经采纳、但还没回访的那份计划。
+ * 只在"周已经过去"之后才问，不然周中就催人交作业。
+ */
+export function pendingCheckin(store, userId, now = new Date()) {
+  const currentIndex = weekIndex(weekKey(now));
+  const rows = store.all(
+    `select * from advice
+      where user_id = ? and status = 'accepted' and checkin is null and week_key is not null
+      order by week_key desc limit 10`,
+    [userId],
+  );
+
+  const row = rows.find((candidate) => weekIndex(candidate.week_key) < currentIndex);
+  return row ? hydrate(row) : null;
+}
+
+/** result: done | partial | none */
+export function recordCheckin(store, userId, id, result) {
+  if (!['done', 'partial', 'none'].includes(result)) {
+    throw Object.assign(new Error('未知的回访结果'), { status: 400 });
+  }
+
+  const row = store.get('select id from advice where id = ? and user_id = ?', [id, userId]);
+  if (!row) return null;
+
+  store.run('update advice set checkin = ?, checkin_at = ? where id = ?', [result, new Date().toISOString(), id]);
+  store.save();
+  return result;
 }
 
 export function markSeen(store, userId, id) {
@@ -102,7 +133,7 @@ export function recordFeedback(store, userId, id, action, note = null) {
  */
 export function metrics(store, userId) {
   const rows = store.all(
-    'select id, week_key, status, context, generated_at from advice where user_id = ? order by id desc',
+    'select id, week_key, status, context, generated_at, checkin from advice where user_id = ? order by id desc',
     [userId],
   );
 
@@ -142,6 +173,7 @@ export function metrics(store, userId) {
         rejected,
         // 每周一个 0/1 的决策，未表态为 null
         rate: acted ? accepted : null,
+        checkin: row.checkin ?? null,
         completeness,
       };
     })
@@ -150,6 +182,12 @@ export function metrics(store, userId) {
   const judged = weeks.filter((w) => w.rate !== null);
   const acceptedWeeks = weeks.filter((w) => w.status === 'accepted').length;
   const rejectedWeeks = weeks.filter((w) => w.status === 'rejected').length;
+
+  // 执行率：采纳之后真的做完了多少
+  const checked = weeks.filter((w) => w.checkin);
+  const done = checked.filter((w) => w.checkin === 'done').length;
+  const partial = checked.filter((w) => w.checkin === 'partial').length;
+  const none = checked.filter((w) => w.checkin === 'none').length;
 
   return {
     // 生成过多少份（含重复生成）；weeks 才是"决策次数"
@@ -160,6 +198,9 @@ export function metrics(store, userId) {
     rejected: rejectedWeeks,
     swapped: weeks.filter((w) => w.status === 'swapped').length,
     adoptionRate: judged.length ? Math.round((acceptedWeeks / judged.length) * 100) / 100 : null,
+    // 执行率只统计"回访过"的周：done / (done + partial + none)
+    checkin: { done, partial, none, checked: checked.length },
+    executionRate: checked.length ? Math.round((done / checked.length) * 100) / 100 : null,
     thisWeek: weeks.find((w) => w.week === currentWeek) ?? null,
     weeks,
   };
@@ -168,7 +209,7 @@ export function metrics(store, userId) {
 /** 导出 CSV，拿去和日历对照，或丢进 Excel 看趋势。 */
 export function toCsv(store, userId, limit = 200) {
   const rows = listAdvice(store, userId, limit);
-  const header = ['id', 'week', 'kind', 'generated_at', 'status', 'acted_at', 'title', 'slots'];
+  const header = ['id', 'week', 'kind', 'generated_at', 'status', 'acted_at', 'checkin', 'title', 'slots'];
   const lines = [header.join(',')];
 
   for (const row of rows) {
@@ -179,6 +220,7 @@ export function toCsv(store, userId, limit = 200) {
       row.generated_at,
       row.status,
       row.acted_at ?? '',
+      row.checkin ?? '',
       row.payload?.title ?? '',
       (row.payload?.slots ?? []).map((s) => `${s.title}(${s.minutes}min)`).join(' '),
     ].map(csvCell);
