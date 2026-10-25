@@ -75,8 +75,8 @@ function renderMetrics(metrics) {
   const rate = metrics.adoptionRate == null ? '还没表态' : `${Math.round(metrics.adoptionRate * 100)}%`;
   el.metrics.hidden = false;
   el.metrics.textContent =
-    `累计生成 ${metrics.generated} 份 · 采纳 ${metrics.accepted} · 不要 ${metrics.rejected} · ` +
-    `换过 ${metrics.swapped} · 采纳率 ${rate}`;
+    `共 ${metrics.generated} 份 · 覆盖 ${metrics.weekCount} 周 · 采纳 ${metrics.accepted} 周 · ` +
+    `不要 ${metrics.rejected} 周 · 采纳率 ${rate}`;
 
   renderStats(metrics);
 }
@@ -99,7 +99,7 @@ function renderStats(metrics) {
 
   const table = document.createElement('table');
   const head = document.createElement('tr');
-  for (const label of ['周次', '生成', '采纳', '不要', '采纳率', '档案完成度']) {
+  for (const label of ['周次', '生成次数', '采纳', '不要', '采纳率', '档案完成度']) {
     const th = document.createElement('th');
     th.textContent = label;
     head.append(th);
@@ -111,10 +111,10 @@ function renderStats(metrics) {
     const coverage = week.completeness ? `${week.completeness.covered}/${week.completeness.total}` : '—';
     const cells = [
       `${week.label} · ${week.week}`,
-      String(week.generated),
-      String(week.accepted),
-      String(week.rejected),
-      week.rate == null ? '—' : `${Math.round(week.rate * 100)}%`,
+      String(week.attempts ?? 1),
+      week.accepted ? '✓' : '—',
+      week.rejected ? '✓' : '—',
+      week.rate == null ? '未表态' : `${Math.round(week.rate * 100)}%`,
       coverage,
     ];
     for (const [index, text] of cells.entries()) {
@@ -149,18 +149,35 @@ function renderPlan(item) {
   el.title.textContent = item.payload.title ?? '本周计划';
   el.basis.textContent = item.payload.basis ?? '';
 
-  for (const slot of item.payload.slots ?? []) {
-    el.cards.append(card(item, slot));
-  }
+  const slots = item.payload.slots ?? [];
+  const totalMinutes = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);
+
+  const summary = document.createElement('p');
+  summary.className = 'plan-summary';
+  summary.textContent = `这一份计划包含 ${slots.length} 个动作，累计约 ${totalMinutes} 分钟`;
+  el.cards.append(summary);
+
+  for (const slot of slots) el.cards.append(card(slot));
+
+  // 采纳是对"整份计划"的记录，所以操作栏只有一处，不放在每张卡上
+  if (item.status === 'shown') el.cards.append(planActions(item));
+  else el.cards.append(statusLine(item));
 }
 
-function card(item, slot) {
+const ROLE_LABELS = { main: '主课', support: '恢复', stretch: '每日' };
+
+function card(slot) {
   const node = document.createElement('article');
   node.className = 'card';
 
   const head = document.createElement('div');
   head.className = 'card-head';
-  head.append(span('card-title', slot.title), span('card-when', `${slot.when} · ${slot.minutes} 分钟`));
+
+  const left = document.createElement('span');
+  left.className = 'card-title';
+  left.textContent = `${ROLE_LABELS[slot.id] ?? '动作'} · ${slot.title}`;
+
+  head.append(left, span('card-when', `${slot.when} · ${slot.minutes} 分钟`));
 
   const intensity = document.createElement('p');
   intensity.className = 'card-line';
@@ -175,21 +192,27 @@ function card(item, slot) {
   alt.textContent = `替代：${slot.alternative}`;
 
   node.append(head, intensity, why, alt);
-
-  if (item.status === 'shown') {
-    const actions = document.createElement('div');
-    actions.className = 'card-actions';
-    actions.append(
-      actionButton('采纳', 'primary', () => feedback(item.id, 'accept')),
-      actionButton('换一个', '', () => feedback(item.id, 'swap')),
-      actionButton('不想要', 'danger', () => feedback(item.id, 'reject')),
-    );
-    node.append(actions);
-  } else {
-    node.append(statusLine(item));
-  }
-
   return node;
+}
+
+function planActions(item) {
+  const bar = document.createElement('div');
+  bar.className = 'plan-actions';
+
+  const hint = document.createElement('span');
+  hint.className = 'plan-hint';
+  hint.textContent = '这三张卡是一份计划，采纳会整份记录';
+
+  const buttons = document.createElement('div');
+  buttons.className = 'plan-buttons';
+  buttons.append(
+    actionButton('采纳这份', 'primary', () => feedback(item.id, 'accept')),
+    actionButton('换一个', '', () => feedback(item.id, 'swap')),
+    actionButton('不想要', 'danger', () => feedback(item.id, 'reject')),
+  );
+
+  bar.append(hint, buttons);
+  return bar;
 }
 
 function statusLine(item) {

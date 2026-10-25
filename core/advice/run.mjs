@@ -1,6 +1,6 @@
 // 建议生成：规则算骨架，模型写措辞，最后用骨架覆盖数字。
 import { buildEnvelope, buildSlots, validateSlots } from './rules.mjs';
-import { saveAdvice, weekKey } from './store.mjs';
+import { saveAdvice, weekKey, findWeekAdvice, refreshAdvice, supersedeAdvice } from './store.mjs';
 import { completenessOf } from '../memory.mjs';
 
 export async function generateRunAdvice({ store, userId, provider, now = new Date() }) {
@@ -18,10 +18,12 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
     console.warn('[advice] 措辞未通过校验，改用默认文案：', JSON.stringify(phrased).slice(0, 240));
   }
 
+  const week = weekKey(now);
+
   const payload = {
     kind: 'run_week',
     title: envelope.injuryLimited ? '本周保守计划' : '本周运动计划',
-    week: weekKey(now),
+    week,
     envelope,
     slots,
     // 让卡片能自证"为什么是这个量"
@@ -30,16 +32,30 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
 
   const completeness = completenessOf(facts);
 
+  // 存下生成当时的档案完成度：以后看采纳率时能区分"建议差"还是"还不了解我"
+  const context = {
+    facts: facts.length,
+    baselineKm: envelope.baselineKm,
+    completeness: { covered: completeness.covered, total: completeness.total },
+  };
+
+  // 一周只保留一份"当前计划"：
+  // 还没表态 → 原地刷新（反复点生成不会堆出多份）
+  // 已经表过态 → 旧的那份退位，新生成一份
+  const existing = findWeekAdvice(store, userId, 'run_week', week);
+
+  if (existing && existing.status === 'shown') {
+    refreshAdvice(store, Number(existing.id), { payload, context, now: now.toISOString() });
+    return { id: Number(existing.id), ...payload, refreshed: true };
+  }
+
+  if (existing) supersedeAdvice(store, Number(existing.id), now.toISOString());
+
   const id = saveAdvice(store, userId, {
     kind: 'run_week',
-    weekKey: payload.week,
+    weekKey: week,
     payload,
-    // 存下生成当时的档案完成度：以后看采纳率时能区分"建议差"还是"还不了解我"
-    context: {
-      facts: facts.length,
-      baselineKm: envelope.baselineKm,
-      completeness: { covered: completeness.covered, total: completeness.total },
-    },
+    context,
     now: now.toISOString(),
   });
 

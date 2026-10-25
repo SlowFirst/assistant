@@ -22,6 +22,29 @@ export function saveAdvice(store, userId, { kind, weekKey: week, payload, contex
   return Number(id);
 }
 
+/** 同一周同一类建议只保留一份"当前"：找到本周那条。 */
+export function findWeekAdvice(store, userId, kind, week) {
+  return store.get(
+    'select * from advice where user_id = ? and kind = ? and week_key = ? order by id desc limit 1',
+    [userId, kind, week],
+  );
+}
+
+/** 还没表态就重新生成：原地更新，不产生重复行。 */
+export function refreshAdvice(store, id, { payload, context = null, now = new Date().toISOString() }) {
+  store.run(
+    'update advice set payload = ?, context = ?, generated_at = ?, seen_at = null where id = ?',
+    [JSON.stringify(payload), context ? JSON.stringify(context) : null, now, id],
+  );
+  store.save();
+}
+
+/** 已经表过态又重新生成：旧的退位，保留历史但不参与"本周"统计。 */
+export function supersedeAdvice(store, id, now = new Date().toISOString()) {
+  store.run("update advice set status = 'superseded', acted_at = ? where id = ?", [now, id]);
+  store.save();
+}
+
 export function listAdvice(store, userId, limit = 10) {
   return store
     .all(
@@ -73,74 +96,71 @@ export function recordFeedback(store, userId, id, action, note = null) {
   return status;
 }
 
-/** 埋点：总量、采纳率、按周拆分（看趋势用）。 */
+/**
+ * 埋点：按周计一份，不是按行计。
+ * 用户在手机上对同一周点了两次「采纳」，只算一周的表态——否则指标会被重复点击放大。
+ */
 export function metrics(store, userId) {
-  const rows = store.all('select status, count(*) as n from advice where user_id = ? group by status', [userId]);
-  const byStatus = Object.fromEntries(rows.map((r) => [r.status, r.n]));
-
-  const accepted = byStatus.accepted ?? 0;
-  const rejected = byStatus.rejected ?? 0;
-  const acted = accepted + rejected;
-
-  const weeklyRows = store.all(
-    `select week_key, status, count(*) as n from advice
-      where user_id = ? group by week_key, status order by week_key desc limit 40`,
+  const rows = store.all(
+    'select id, week_key, status, context, generated_at from advice where user_id = ? order by id desc',
     [userId],
   );
-
-  const byWeek = new Map();
-  for (const row of weeklyRows) {
-    if (!byWeek.has(row.week_key)) {
-      byWeek.set(row.week_key, { week: row.week_key, generated: 0, shown: 0, accepted: 0, rejected: 0, swapped: 0 });
-    }
-    const item = byWeek.get(row.week_key);
-    item.generated += row.n;
-    if (item[row.status] !== undefined) item[row.status] += row.n;
-  }
-
-  // 每周最新一条建议生成时的档案完成度（context 里存的快照）
-  const contextRows = store.all(
-    `select week_key, context, generated_at from advice
-      where user_id = ? and context is not null order by generated_at desc limit 80`,
-    [userId],
-  );
-
-  const completenessByWeek = new Map();
-  for (const row of contextRows) {
-    if (!row.week_key || completenessByWeek.has(row.week_key)) continue;
-    try {
-      const context = JSON.parse(row.context);
-      if (context?.completeness) completenessByWeek.set(row.week_key, context.completeness);
-    } catch {
-      /* 旧数据没有 context，忽略 */
-    }
-  }
 
   const currentWeek = weekKey(new Date());
 
-  const weeks = [...byWeek.values()]
-    .map((item) => {
-      const actedThisWeek = item.accepted + item.rejected;
+  // 每周最新一条（id 最大）代表这一周的决策；attempts 记录这一周生成过几次
+  const latestByWeek = new Map();
+  const attempts = new Map();
+
+  for (const row of rows) {
+    const week = row.week_key ?? '';
+    attempts.set(week, (attempts.get(week) ?? 0) + 1);
+    if (!latestByWeek.has(week)) latestByWeek.set(week, row);
+  }
+
+  const weeks = [...latestByWeek.entries()]
+    .map(([week, row]) => {
+      const accepted = row.status === 'accepted' ? 1 : 0;
+      const rejected = row.status === 'rejected' ? 1 : 0;
+      const acted = accepted + rejected;
+
+      let completeness = null;
+      if (row.context) {
+        try {
+          completeness = JSON.parse(row.context)?.completeness ?? null;
+        } catch {
+          completeness = null;
+        }
+      }
+
       return {
-        ...item,
-        label: relativeWeekLabel(currentWeek, item.week),
-        // 生成那一周的档案完成度：用来区分"建议差"和"还不了解我"
-        completeness: completenessByWeek.get(item.week) ?? null,
-        rate: actedThisWeek ? Math.round((item.accepted / actedThisWeek) * 100) / 100 : null,
+        week,
+        label: relativeWeekLabel(currentWeek, week),
+        status: row.status,
+        attempts: attempts.get(week) ?? 1,
+        accepted,
+        rejected,
+        // 每周一个 0/1 的决策，未表态为 null
+        rate: acted ? accepted : null,
+        completeness,
       };
     })
     .sort((a, b) => (a.week < b.week ? 1 : -1));
 
-  const thisWeek = weeks.find((w) => w.week === currentWeek) ?? null;
+  const judged = weeks.filter((w) => w.rate !== null);
+  const acceptedWeeks = weeks.filter((w) => w.status === 'accepted').length;
+  const rejectedWeeks = weeks.filter((w) => w.status === 'rejected').length;
 
   return {
-    generated: rows.reduce((sum, r) => sum + r.n, 0),
-    shown: byStatus.shown ?? 0,
-    accepted,
-    rejected,
-    swapped: byStatus.swapped ?? 0,
-    adoptionRate: acted ? Math.round((accepted / acted) * 100) / 100 : null,
-    thisWeek,
+    // 生成过多少份（含重复生成）；weeks 才是"决策次数"
+    generated: rows.length,
+    weekCount: weeks.length,
+    shownWeeks: weeks.filter((w) => w.status === 'shown').length,
+    accepted: acceptedWeeks,
+    rejected: rejectedWeeks,
+    swapped: weeks.filter((w) => w.status === 'swapped').length,
+    adoptionRate: judged.length ? Math.round((acceptedWeeks / judged.length) * 100) / 100 : null,
+    thisWeek: weeks.find((w) => w.week === currentWeek) ?? null,
     weeks,
   };
 }
