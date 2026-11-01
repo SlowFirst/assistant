@@ -326,6 +326,9 @@ function clientIp(req) {
 }
 
 
+// 同一个会话同时只处理一轮：多标签页或网络重试时，避免两条提问只回一条
+const activeTurns = new Set();
+
 async function handleChat(req, res, { store, provider, extractor, userId, conversationId }) {
   const body = await readJson(req);
   const content = String(body.content ?? '').trim();
@@ -335,6 +338,11 @@ async function handleChat(req, res, { store, provider, extractor, userId, conver
   if (!findConversation(store, userId, conversationId)) {
     return sendJson(res, 404, { error: '会话不存在' });
   }
+
+  if (activeTurns.has(conversationId)) {
+    return sendJson(res, 409, { error: '上一条还在生成，等它说完再发' });
+  }
+  activeTurns.add(conversationId);
 
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
@@ -407,6 +415,7 @@ async function handleChat(req, res, { store, provider, extractor, userId, conver
   } catch (error) {
     send('error', { message: describeError(error, provider) });
   } finally {
+    activeTurns.delete(conversationId);
     if (!res.writableEnded) res.end();
   }
 }

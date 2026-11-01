@@ -145,6 +145,11 @@ export async function runChatTurn({ store, provider, userId, conversationId, con
       [conversationId, 'assistant', text, JSON.stringify(meta), new Date().toISOString()],
     ).lastInsertRowid;
     store.save();
+  } else if (signal?.aborted) {
+    // 中途断掉、一个字都没生成：把这条用户消息撤回，
+    // 否则历史里会留下"一条没有回复的提问"，重发后看起来像重复发送
+    store.run('delete from messages where id = ?', [Number(userMessage.lastInsertRowid)]);
+    store.save();
   }
 
   return {

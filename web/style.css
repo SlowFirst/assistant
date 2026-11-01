@@ -11,6 +11,16 @@
   --radius: 12px;
 }
 
+/*
+ * hidden 必须真的隐藏。
+ * 下面很多元素带 display:flex（.notice / .checkin / .stats …），
+ * 作者样式会盖掉浏览器默认的 [hidden]{display:none}，
+ * 结果"没有内容"的元素被渲染成一条空条（踩过：手机顶部一条空绿条）。
+ */
+[hidden] {
+  display: none !important;
+}
+
 * { box-sizing: border-box; }
 
 html, body {

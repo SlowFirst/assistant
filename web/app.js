@@ -286,6 +286,11 @@ async function send() {
   } catch (error) {
     typing.remove();
     appendMessage('assistant', `（请求失败）${error.message}`);
+    // 没发出去就把内容放回输入框，省得重新打一遍
+    if (!el.input.value.trim()) {
+      el.input.value = content;
+      el.input.focus();
+    }
   } finally {
     if (seq === state.seq) {
       setStreaming(false);

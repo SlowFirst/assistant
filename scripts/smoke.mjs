@@ -246,6 +246,7 @@ async function main() {
   await testManualFact();
   testMealRules();
   await testEmailNotify();
+  await testChatConcurrency();
 
   console.log(`\n全部通过（${passed} 项检查）`);
 }
@@ -288,6 +289,89 @@ function testMealRules() {
   assert.equal(validateMealSlots(badDish, plan.slots), null, '换了菜名应当拒绝');
 
   step('饮食规则：过敏/备孕过滤 / 预算 / 三餐不重复 / 数字不可改');
+}
+
+/** 并发与中断：同一会话只处理一轮；中断不留下"没有回复的提问"。 */
+async function testChatConcurrency() {
+  const db = path.join(HERE, '..', 'data', `smoke-conv-${Date.now()}.db`);
+
+  const seed = await openStore(db);
+  seed.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  seed.save();
+  seed.close();
+
+  let release = null;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  const slow = {
+    name: 'slow',
+    model: 'slow',
+    async available() {
+      return { ok: true, models: ['slow'] };
+    },
+    async *stream() {
+      yield '先说一半';
+      await gate;
+      yield '，说完了';
+    },
+    async complete() {
+      return '换个说法';
+    },
+  };
+
+  const { server, store, url } = await startServer({ port: 0, provider: slow, dbFile: db, extractor: null });
+
+  try {
+    const conv = await post(`${url}/api/conversations`, { title: '并发测试' });
+    const id = conv.conversation.id;
+
+    const first = fetch(`${url}/api/conversations/${id}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ content: '第一句' }),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    const second = await fetch(`${url}/api/conversations/${id}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ content: '第二句' }),
+    });
+    assert.equal(second.status, 409, '上一轮还没结束，第二轮应当被拒绝');
+
+    release();
+    const firstResponse = await first;
+    assert.equal(firstResponse.status, 200);
+    await firstResponse.text();
+
+    // 中断：signal 已 abort，一个字都没生成时不该留下孤儿用户消息
+    const before = store.get('select count(*) as n from messages where conversation_id = ?', [id]).n;
+    const controller = new AbortController();
+    controller.abort();
+
+    const { runChatTurn } = await import('../core/chat.mjs');
+    await runChatTurn({
+      store,
+      provider: slow,
+      userId: 1,
+      conversationId: id,
+      content: '这句话发出去就断网了',
+      signal: controller.signal,
+    });
+
+    const after = store.get('select count(*) as n from messages where conversation_id = ?', [id]).n;
+    assert.equal(after, before, '中断且没有回复时，不该留下没有回复的提问');
+
+    step('聊天并发：同会话 409 / 中断不留孤儿消息');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(db, { force: true });
+    fs.rmSync(`${db}.tmp`, { force: true });
+  }
 }
 
 /** 邮件通知：用自己的假 SMTP 服务器验证协议，不联网。 */
