@@ -172,6 +172,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  scroll-padding-top: 10px;
+  /* 滚动时顶部渐隐：让"上面还有内容"一眼可辨，而不是一根像按钮的硬边 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
 }
 
 .row { display: flex; gap: 10px; }

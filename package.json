@@ -13,7 +13,8 @@
     "doctor": "node scripts/doctor.mjs",
     "smoke": "node scripts/smoke.mjs",
     "eval:extract": "node scripts/extract-eval.mjs",
-    "user:create": "node scripts/create-user.mjs"
+    "user:create": "node scripts/create-user.mjs",
+    "notify:test": "node scripts/notify-test.mjs"
   },
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1"

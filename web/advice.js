@@ -98,7 +98,23 @@ async function generate(variant) {
   }
 }
 
+let busy = false;
+
 async function feedback(id, action) {
+  if (busy) return;
+  busy = true;
+
+  const buttons = [...document.querySelectorAll('.plan-buttons .mini')];
+  const labels = buttons.map((button) => button.textContent);
+  const target = { accept: 0, swap: 1, reject: 2 }[action];
+  const pending = { accept: '采纳中…', swap: '换一个中…', reject: '处理中…' }[action] ?? '处理中…';
+
+  // 三颗按钮立刻禁用，被点的那颗改文案——十几秒的模型调用不能没有任何反馈
+  buttons.forEach((button) => {
+    button.disabled = true;
+  });
+  if (buttons[target]) buttons[target].textContent = pending;
+
   try {
     // "换一个"：换的是项目，不是数字——把变体往后推一格
     const nextVariant = ((latest?.payload?.variant ?? 0) + 1) % 3;
@@ -109,6 +125,13 @@ async function feedback(id, action) {
   } catch (error) {
     el.empty.hidden = false;
     el.empty.textContent = `操作失败：${error.message}`;
+  } finally {
+    busy = false;
+    // 重新渲染后这组按钮已经不在文档里，恢复它们只是为了失败时不卡住
+    buttons.forEach((button, index) => {
+      button.disabled = false;
+      if (labels[index] !== undefined) button.textContent = labels[index];
+    });
   }
 }
 
@@ -225,7 +248,32 @@ function renderPlan(item) {
 
   // 采纳是对"整份计划"的记录，所以操作栏只有一处，不放在每张卡上
   if (item.status === 'shown') el.cards.append(planActions(item));
-  else el.cards.append(statusLine(item));
+  else {
+    el.cards.append(statusLine(item));
+    // 已经采纳了也想再看看别的形式——否则点错了只能等下周
+    if (item.status === 'accepted') el.cards.append(reconsider(item));
+  }
+}
+
+function reconsider(item) {
+  const bar = document.createElement('div');
+  bar.className = 'plan-actions';
+
+  const hint = document.createElement('span');
+  hint.className = 'plan-hint';
+  hint.textContent = '已经采纳了。想看看别的形式也可以，换完再决定。';
+
+  const buttons = document.createElement('div');
+  buttons.className = 'plan-buttons';
+  buttons.append(
+    actionButton('换一份再看看', '', async () => {
+      const next = ((item.payload?.variant ?? 0) + 1) % 3;
+      await generate(next);
+    }),
+  );
+
+  bar.append(hint, buttons);
+  return bar;
 }
 
 const ROLE_LABELS = { main: '主课', support: '恢复', stretch: '每日' };

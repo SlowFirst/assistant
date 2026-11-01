@@ -8,3 +8,5 @@ npm-debug.log*
 *.log
 .DS_Store
 data/*.lock
+.env
+.env.local

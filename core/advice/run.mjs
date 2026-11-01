@@ -2,6 +2,7 @@
 import { buildEnvelope, buildSlots, validateSlots } from './rules.mjs';
 import { saveAdvice, weekKey, findWeekAdvice, refreshAdvice, supersedeAdvice, weekIndex } from './store.mjs';
 import { completenessOf } from '../memory.mjs';
+import { withTimeout } from '../util/timeout.mjs';
 
 export async function generateRunAdvice({ store, userId, provider, now = new Date(), variant = 0 }) {
   const facts = store.all(
@@ -15,7 +16,8 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
 
   const envelope = buildEnvelope(facts, { now, lastCheckin });
   const skeleton = buildSlots(envelope, { variant });
-  const phrased = await phraseSlots({ provider, skeleton, facts, envelope });
+  // 模型超过 8 秒就不等了，先用骨架文案——手机上等十几秒会觉得"点了没反应"
+  const phrased = await withTimeout(phraseSlots({ provider, skeleton, facts, envelope }), 8000, 'advice');
   const slots = validateSlots(phrased, skeleton, envelope) ?? skeleton;
 
   if (phrased && slots === skeleton) {

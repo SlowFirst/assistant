@@ -2,6 +2,7 @@
 // 一天一份，按日期去重：同一天反复点生成是刷新，不是堆多份。
 import { buildMealEnvelope, pickMeals, validateMealSlots } from './meal-rules.mjs';
 import { saveAdvice, findWeekAdvice, refreshAdvice, supersedeAdvice } from './store.mjs';
+import { withTimeout } from '../util/timeout.mjs';
 
 export function dayKey(date = new Date()) {
   const pad = (value) => String(value).padStart(2, '0');
@@ -16,7 +17,8 @@ export async function generateMealAdvice({ store, userId, provider, now = new Da
 
   const envelope = buildMealEnvelope(facts);
   const plan = pickMeals(envelope, now);
-  const phrased = await phraseMeals({ provider, plan, envelope });
+  // 同样给模型 8 秒，超时就用模板文案
+  const phrased = await withTimeout(phraseMeals({ provider, plan, envelope }), 8000, 'meal');
   const slots = validateMealSlots(phrased, plan.slots) ?? plan.slots;
 
   const day = dayKey(now);

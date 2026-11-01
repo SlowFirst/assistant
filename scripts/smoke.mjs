@@ -12,6 +12,10 @@ import { hashToken } from '../core/auth.mjs';
 import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
 import { dueAt, isDue, nextRunAt, parseSchedule } from '../core/advice/schedule.mjs';
 import { buildMealEnvelope, pickMeals, isSafe, parseBudget, validateMealSlots } from '../core/advice/meal-rules.mjs';
+import net from 'node:net';
+import { sendMail } from '../core/notify/smtp.mjs';
+import { notifyConfig, adviceMessage, checkinMessage, markSent, describeNotify } from '../core/notify/index.mjs';
+import { withTimeout } from '../core/util/timeout.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = path.join(HERE, '..', 'data', `smoke-${Date.now()}.db`);
@@ -241,6 +245,7 @@ async function main() {
   await testAdviceApi();
   await testManualFact();
   testMealRules();
+  await testEmailNotify();
 
   console.log(`\n全部通过（${passed} 项检查）`);
 }
@@ -283,6 +288,123 @@ function testMealRules() {
   assert.equal(validateMealSlots(badDish, plan.slots), null, '换了菜名应当拒绝');
 
   step('饮食规则：过敏/备孕过滤 / 预算 / 三餐不重复 / 数字不可改');
+}
+
+/** 邮件通知：用自己的假 SMTP 服务器验证协议，不联网。 */
+async function testEmailNotify() {
+  // 配置校验
+  const empty = notifyConfig({ ASSISTANT_NOTIFY: 'email' });
+  assert.equal(empty.enabled, false, '缺授权码时不该算已启用');
+  assert.match(describeNotify(empty), /不完整/);
+
+  // 模板：只写"有事发生"，不带健康信息
+  const adviceMsg = adviceMessage({ slots: [{}, {}, {}] }, 'http://192.168.100.2:8787');
+  assert.match(adviceMsg.subject, /计划/);
+  assert.match(adviceMsg.text, /192\.168\.100\.2:8787\/advice\.html/);
+  assert.ok(!/备孕|膝|过敏/.test(adviceMsg.text), '通知里不该出现健康信息');
+
+  const checkinMsg = checkinMessage({ week_key: '2026-W43' }, 'http://h');
+  assert.match(checkinMsg.text, /2026-W43/);
+
+  // 假服务器：按客户端的固定顺序应答
+  let received = '';
+  const fake = net.createServer((socket) => {
+    let stage = 0;
+    let buffered = '';
+    let inData = false;
+
+    socket.write('220 fake.smtp ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      buffered += chunk.toString('utf8');
+
+      for (;;) {
+        if (inData) {
+          const end = buffered.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          received = buffered.slice(0, end);
+          buffered = buffered.slice(end + 5);
+          inData = false;
+          socket.write('250 OK queued\r\n');
+          continue;
+        }
+
+        const idx = buffered.indexOf('\r\n');
+        if (idx < 0) return;
+        const line = buffered.slice(0, idx);
+        buffered = buffered.slice(idx + 2);
+
+        if (stage === 0) {
+          socket.write('250-fake\r\n250 AUTH LOGIN\r\n');
+          stage = 1;
+        } else if (stage === 1) {
+          socket.write('334 VXNlcm5hbWU6\r\n');
+          stage = 2;
+        } else if (stage === 2) {
+          socket.write('334 UGFzc3dvcmQ6\r\n');
+          stage = 3;
+        } else if (stage === 3) {
+          socket.write('235 Authentication successful\r\n');
+          stage = 4;
+        } else if (/^MAIL FROM/i.test(line) || /^RCPT TO/i.test(line)) {
+          socket.write('250 OK\r\n');
+        } else if (/^DATA/i.test(line)) {
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+          inData = true;
+        } else if (/^QUIT/i.test(line)) {
+          socket.write('221 Bye\r\n');
+          socket.end();
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  const port = fake.address().port;
+
+  try {
+    await sendMail({
+      host: '127.0.0.1',
+      port,
+      insecure: true,
+      user: 'someone@qq.com',
+      pass: 'auth-code',
+      to: 'someone@qq.com',
+      subject: '小助：本周计划已经生成',
+      text: '本周计划准备好了。',
+    });
+
+    assert.match(received, /^Subject: =\?UTF-8\?B\?/m, '主题要按 RFC 2047 编码');
+    const body = received.split('\r\n\r\n').slice(1).join('\r\n\r\n');
+    const decoded = Buffer.from(body.replace(/\r\n/g, ''), 'base64').toString('utf8');
+    assert.match(decoded, /本周计划准备好了/, '正文要能解码回中文');
+    assert.match(received, /To: someone@qq\.com/);
+  } finally {
+    await new Promise((resolve) => fake.close(resolve));
+  }
+
+  // 去重：同一 (user, kind, ref) 只发一次
+  const notifyDb = path.join(HERE, '..', 'data', `smoke-notify-${Date.now()}.db`);
+  const store = await openStore(notifyDb);
+  store.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  store.save();
+
+  assert.equal(markSent(store, 1, 'advice_run', '42'), true, '第一次应当发送');
+  assert.equal(markSent(store, 1, 'advice_run', '42'), false, '同一份计划不该发第二封');
+  assert.equal(markSent(store, 1, 'advice_run', '43'), true, '换一份计划可以再发');
+
+  store.close();
+  fs.rmSync(notifyDb, { force: true });
+
+  step('邮件通知：SMTP 协议 / 主题编码 / 去重');
+
+  // 模型超时保护：慢调用不能让交互卡住
+  const slow = await withTimeout(new Promise((resolve) => setTimeout(() => resolve('late'), 300)), 50, 'test');
+  assert.equal(slow, null, '超时应当返回 null，让调用方用默认文案');
+
+  const fast = await withTimeout(Promise.resolve({ ok: true }), 500, 'test');
+  assert.deepEqual(fast, { ok: true }, '没超时要原样返回');
+
+  step('模型超时保护：超时回退 / 正常返回');
 }
 
 /** 规则层：跑量上限、伤病降级、模型改数字无效。 */

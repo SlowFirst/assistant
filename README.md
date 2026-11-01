@@ -149,7 +149,34 @@ variant 2: 室内拉伸 + 靠墙静蹲 30 分钟
 1. **聊天页顶部提示条**：「本周计划已生成 · 去看看」，点进去即标记已读；
 2. **`/advice.html`**：打开页面自动标记已读。
 
-**这不是系统级推送**。浏览器在页面关掉后没有可靠的本地推送能力（要 Service Worker + VAPID，iOS 还限制极严），所以现在是"生成即准备好，你打开就看到"。真要做到锁屏推送，得接一个外部通道（Telegram/微信/邮件），那是另一件事。
+### 邮件通知（手机能收到的那种）
+
+浏览器推送在国内基本不可用（要 HTTPS + Google FCM，华为浏览器也不给普通网页开 Web Push），所以走邮件：
+
+```powershell
+# 1. 填 .env（参考 .env.example）
+ASSISTANT_NOTIFY=email
+ASSISTANT_SMTP_USER=你的QQ邮箱@qq.com
+ASSISTANT_SMTP_PASS=授权码          # 邮箱设置里生成的，不是登录密码
+ASSISTANT_NOTIFY_TO=你的QQ邮箱@qq.com
+ASSISTANT_PUBLIC_URL=http://192.168.100.2:8787
+
+# 2. 验证
+npm run notify:test
+```
+
+只在两件事发生时发信，其它时间不打扰：
+
+| 时机 | 内容 |
+|---|---|
+| 周五生成计划后 | 「本周计划已经生成，共 3 个动作」+ 链接 |
+| 每天 8:00–21:00，上周还没回访 | 「上周的计划还没回访」+ 链接（每份只催一次） |
+
+**内容刻意含糊**：不写伤病、体重、备孕这些，只写"有事发生"。邮件会落在邮件服务商的服务器上，健康信息不出本机。
+
+同一份计划不会重复发——`notifications` 表按 `(user_id, kind, ref)` 去重。
+
+实现上没有第三方库：`core/notify/smtp.mjs` 自己实现了 SMTP 协议（EHLO / AUTH LOGIN / DATA），QQ 邮箱走 `smtp.qq.com:465` 隐式 TLS。
 
 ## P1 怎么用
 
@@ -162,7 +189,24 @@ variant 2: 室内拉伸 + 靠墙静蹲 30 分钟
 
 ## 快速开始
 
-**最简单：双击项目根目录的 `start.bat`**（Windows）。
+**最省心：装一次开机自启，之后什么都不用点。**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1
+```
+
+它注册一个计划任务「小助 Daemon」：登录后 30 秒启动，隐藏窗口，然后**每分钟自检一次**——模型挂了、应用挂了都会自动拉起来。
+
+```powershell
+Start-ScheduledTask -TaskName '小助 Daemon'        # 立刻启动，不用等下次登录
+powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1 -Remove   # 取消自启
+```
+
+自检记录在 `logs\daemon.log`。守护脚本是 `scripts/daemon.ps1`，它调用幂等的 `start-all.ps1`（健康的会跳过，缺什么起什么），所以重复执行没有副作用。
+
+> 为什么要这个：定时生成跑在应用进程里，应用没起来，周五 20:00 就等于不存在。实测过一次——周五那天没开机，W44 是第二天开机后才"补生成"的。
+
+**手动方式：双击项目根目录的 `start.bat`**（Windows）。
 
 它会依次起两个模型服务（1.5B 对话 / 3B 抽取）+ 应用，等就绪后自动打开浏览器。关掉命令行窗口不影响服务（进程是隐藏窗口独立运行的）。要停就双击 `stop.bat`。
 
@@ -319,9 +363,11 @@ web/app.js            聊天界面与 SSE 消费
 web/profile.js        「我了解到的你」面板：编辑/删除/确认
 web/login.html/js     登录页
 scripts/doctor.mjs    环境体检
-scripts/smoke.mjs     端到端冒烟（23 项检查，含鉴权、隔离、建议、定时、回访、补档案）
+scripts/smoke.mjs     端到端冒烟（26 项检查，含鉴权、隔离、建议、定时、回访、补档案、饮食）
 scripts/extract-eval.mjs  抽取质量评估（5 段真实语气对话）
 scripts/start-all.ps1     一键起两个模型 + 应用
+scripts/daemon.ps1        守护：每分钟自检，缺什么补什么
+scripts/install-autostart.ps1  注册/移除登录自启任务
 scripts/create-user.mjs   生成/轮换访问令牌
 ```
 

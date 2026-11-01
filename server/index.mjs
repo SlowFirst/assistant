@@ -1,4 +1,5 @@
 // P0 服务端：静态页 + 会话 API + SSE 流式对话。零框架依赖，只用 node:http。
+import '../core/env.mjs'; // 必须第一个：.env 要在其它模块读 process.env 之前生效
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +25,7 @@ import {
   latestOfKind,
 } from '../core/advice/store.mjs';
 import { startAdviceScheduler } from '../core/advice/scheduler.mjs';
+import { notifyConfig, describeNotify } from '../core/notify/index.mjs';
 import {
   findUserByToken,
   isConfigured,
@@ -57,14 +59,14 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
 };
 
-export function createApp({ store, provider, extractor = null, adviceProvider = null }) {
+export function createApp({ store, provider, extractor = null, adviceProvider = null, notify = null }) {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
 
     try {
       if (pathname.startsWith('/api/')) {
-        await handleApi(req, res, { store, provider, extractor, adviceProvider, pathname, url });
+        await handleApi(req, res, { store, provider, extractor, adviceProvider, notify: notify ?? notifyConfig(), pathname, url });
         return;
       }
       serveStatic(res, pathname);
@@ -79,13 +81,14 @@ export function createApp({ store, provider, extractor = null, adviceProvider = 
   });
 }
 
-async function handleApi(req, res, { store, provider, extractor, adviceProvider, pathname, url }) {
+async function handleApi(req, res, { store, provider, extractor, adviceProvider, notify, pathname, url }) {
   if (req.method === 'GET' && pathname === '/api/health') {
     const llm = await provider.available();
     return sendJson(res, 200, {
       ok: true,
       auth: { configured: isConfigured(store) },
       llm: { provider: provider.name, model: provider.model, ...llm },
+      notify: { channel: notify.channel, enabled: notify.enabled, describe: describeNotify(notify) },
     });
   }
 
@@ -496,7 +499,8 @@ export async function startServer({
     modelEnv: 'ASSISTANT_ADVICE_MODEL',
     baseEnv: 'ASSISTANT_ADVICE_BASE',
   });
-  const server = createApp({ store, provider, extractor: resolvedExtractor, adviceProvider });
+  const notify = notifyConfig();
+  const server = createApp({ store, provider, extractor: resolvedExtractor, adviceProvider, notify });
 
   // 端口被占用时给一句能照做的提示，而不是抛一串 EADDRINUSE 栈
   await new Promise((resolve, reject) => {
@@ -514,6 +518,7 @@ export async function startServer({
     server,
     store,
     provider,
+    notify,
     extractor: resolvedExtractor,
     adviceProvider,
     url: `http://${host}:${server.address().port}`,
@@ -566,13 +571,13 @@ if (isMain) {
     process.exit(1);
   }
 
-  const { url, provider, store, extractor, adviceProvider } = await startServer();
+  const { url, provider, store, extractor, adviceProvider, notify } = await startServer();
   console.log(`小助已启动: ${url}`);
   console.log(`provider: ${provider.name} / ${provider.model}`);
   console.log(`抽取:     ${extractor ? (provider.name === 'mock' ? 'mock 关键词（仅演示）' : process.env.ASSISTANT_EXTRACT_MODEL || 'qwen2.5:1.5b-instruct') : '已关闭'}`);
   console.log(`数据库:   ${DATA_FILE}（${store.get('select count(*) as n from messages').n} 条消息）`);
 
-  const scheduler = startAdviceScheduler({ store, provider: adviceProvider ?? provider });
+  const scheduler = startAdviceScheduler({ store, provider: adviceProvider ?? provider, notify });
 
   const user = store.get('select id, name from users order by id limit 1');
   if (!isConfigured(store)) {
