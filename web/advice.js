@@ -80,11 +80,14 @@ function renderCheckin(advice) {
   el.checkin.append(title, meta, buttons);
 }
 
-async function generate() {
+async function generate(variant) {
   el.generate.disabled = true;
   el.generate.textContent = '生成中…';
   try {
-    await api('/api/advice/generate', { method: 'POST', body: {} });
+    await api('/api/advice/generate', {
+      method: 'POST',
+      body: variant === undefined ? {} : { variant },
+    });
     await load();
   } catch (error) {
     el.empty.hidden = false;
@@ -97,8 +100,11 @@ async function generate() {
 
 async function feedback(id, action) {
   try {
+    // "换一个"：换的是项目，不是数字——把变体往后推一格
+    const nextVariant = ((latest?.payload?.variant ?? 0) + 1) % 3;
+
     await api(`/api/advice/${id}/feedback`, { method: 'POST', body: { action } });
-    if (action === 'swap') await generate();
+    if (action === 'swap') await generate(nextVariant);
     else await load();
   } catch (error) {
     el.empty.hidden = false;
@@ -191,6 +197,14 @@ function renderPlan(item) {
   el.empty.hidden = true;
   el.title.textContent = item.payload.title ?? '本周计划';
   el.basis.textContent = item.payload.basis ?? '';
+
+  // 上周的回访结果对这周的影响（没有上周数据时不显示）
+  if (item.payload.adjust?.note && item.payload.adjust.level !== 'start') {
+    const adjust = document.createElement('p');
+    adjust.className = 'plan-adjust';
+    adjust.textContent = item.payload.adjust.note;
+    el.cards.append(adjust);
+  }
 
   const slots = item.payload.slots ?? [];
   const totalMinutes = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);

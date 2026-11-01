@@ -45,14 +45,13 @@ export function supersedeAdvice(store, id, now = new Date().toISOString()) {
   store.save();
 }
 
-export function listAdvice(store, userId, limit = 10) {
-  return store
-    .all(
-      `select id, kind, week_key, generated_at, payload, status, feedback, feedback_note, acted_at, seen_at, checkin, checkin_at
-         from advice where user_id = ? order by id desc limit ?`,
-      [userId, limit],
-    )
-    .map(hydrate);
+/** kind 为空表示"所有类型"（CSV 导出用）；计划页只取 run_week，别把饮食当成运动计划。 */
+export function listAdvice(store, userId, limit = 10, kind = null) {
+  const sql = `select id, kind, week_key, generated_at, payload, status, feedback, feedback_note, acted_at, seen_at, checkin, checkin_at
+                 from advice where user_id = ?${kind ? ' and kind = ?' : ''} order by id desc limit ?`;
+
+  const params = kind ? [userId, kind, limit] : [userId, limit];
+  return store.all(sql, params).map(hydrate);
 }
 
 export function getAdvice(store, userId, id) {
@@ -60,11 +59,20 @@ export function getAdvice(store, userId, id) {
   return row ? hydrate(row) : null;
 }
 
-/** 未读提醒：定时生成的计划，用户还没看过。 */
-export function latestUnseen(store, userId) {
+/** 某一类建议的最新一份（饮食按天生成，用它取"今天那份"）。 */
+export function latestOfKind(store, userId, kind) {
   const row = store.get(
-    'select * from advice where user_id = ? and seen_at is null order by id desc limit 1',
-    [userId],
+    'select * from advice where user_id = ? and kind = ? order by id desc limit 1',
+    [userId, kind],
+  );
+  return row ? hydrate(row) : null;
+}
+
+/** 未读提醒：定时生成的计划，用户还没看过。默认只看运动周计划。 */
+export function latestUnseen(store, userId, kind = 'run_week') {
+  const row = store.get(
+    'select * from advice where user_id = ? and kind = ? and seen_at is null order by id desc limit 1',
+    [userId, kind],
   );
   return row ? hydrate(row) : null;
 }
@@ -77,7 +85,7 @@ export function pendingCheckin(store, userId, now = new Date()) {
   const currentIndex = weekIndex(weekKey(now));
   const rows = store.all(
     `select * from advice
-      where user_id = ? and status = 'accepted' and checkin is null and week_key is not null
+      where user_id = ? and kind = 'run_week' and status = 'accepted' and checkin is null and week_key is not null
       order by week_key desc limit 10`,
     [userId],
   );
@@ -131,10 +139,10 @@ export function recordFeedback(store, userId, id, action, note = null) {
  * 埋点：按周计一份，不是按行计。
  * 用户在手机上对同一周点了两次「采纳」，只算一周的表态——否则指标会被重复点击放大。
  */
-export function metrics(store, userId) {
+export function metrics(store, userId, kind = 'run_week') {
   const rows = store.all(
-    'select id, week_key, status, context, generated_at, checkin from advice where user_id = ? order by id desc',
-    [userId],
+    'select id, week_key, status, context, generated_at, checkin from advice where user_id = ? and kind = ? order by id desc',
+    [userId, kind],
   );
 
   const currentWeek = weekKey(new Date());
@@ -236,7 +244,7 @@ function csvCell(value) {
 }
 
 /** "2026-W43" → 可比较的序号（同年内够用，跨年差一周误差可忽略）。 */
-function weekIndex(week) {
+export function weekIndex(week) {
   const match = /^(\d{4})-W(\d{2})$/.exec(String(week ?? ''));
   if (!match) return Number.NaN;
   return Number(match[1]) * 53 + Number(match[2]);

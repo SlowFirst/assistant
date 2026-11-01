@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>今日三餐 · 小助</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="advice-body">
+    <main class="advice-wrap">
+      <header class="advice-head">
+        <div>
+          <h1 id="title">今日三餐</h1>
+          <p class="advice-sub" id="basis"></p>
+        </div>
+        <div class="advice-actions">
+          <button id="generate" class="ghost" type="button">换一份</button>
+          <a class="ghost" href="/advice.html">本周计划</a>
+          <a class="ghost" href="/">回到聊天</a>
+        </div>
+      </header>
+
+      <div id="safety" class="plan-safety" hidden></div>
+      <div id="cards" class="cards"></div>
+      <p id="empty" class="advice-empty" hidden>
+        还没有今天的推荐。点「换一份」，我按你的忌口和预算配一天的三餐。
+      </p>
+      <p id="total" class="plan-summary"></p>
+    </main>
+
+    <script type="module" src="/meal.js"></script>
+  </body>
+</html>

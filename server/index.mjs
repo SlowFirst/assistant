@@ -11,6 +11,7 @@ import { createOpenAiProvider } from '../core/llm/openai.mjs';
 import { listConversations, createConversation, getMessages, runChatTurn, findConversation } from '../core/chat.mjs';
 import { createLlmExtractor } from '../core/extract.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
+import { generateMealAdvice } from '../core/advice/meal.mjs';
 import {
   listAdvice,
   recordFeedback,
@@ -20,6 +21,7 @@ import {
   toCsv,
   pendingCheckin,
   recordCheckin,
+  latestOfKind,
 } from '../core/advice/store.mjs';
 import { startAdviceScheduler } from '../core/advice/scheduler.mjs';
 import {
@@ -62,7 +64,7 @@ export function createApp({ store, provider, extractor = null, adviceProvider = 
 
     try {
       if (pathname.startsWith('/api/')) {
-        await handleApi(req, res, { store, provider, extractor, adviceProvider, pathname });
+        await handleApi(req, res, { store, provider, extractor, adviceProvider, pathname, url });
         return;
       }
       serveStatic(res, pathname);
@@ -77,7 +79,7 @@ export function createApp({ store, provider, extractor = null, adviceProvider = 
   });
 }
 
-async function handleApi(req, res, { store, provider, extractor, adviceProvider, pathname }) {
+async function handleApi(req, res, { store, provider, extractor, adviceProvider, pathname, url }) {
   if (req.method === 'GET' && pathname === '/api/health') {
     const llm = await provider.available();
     return sendJson(res, 200, {
@@ -200,7 +202,22 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
 
   // --- 建议与埋点 ---
   if (req.method === 'GET' && pathname === '/api/advice') {
-    return sendJson(res, 200, { items: listAdvice(store, user.id), metrics: adviceMetrics(store, user.id) });
+    const kind = url.searchParams.get('kind') ?? 'run_week';
+    return sendJson(res, 200, { items: listAdvice(store, user.id, 10, kind), metrics: adviceMetrics(store, user.id) });
+  }
+
+  // --- 饮食建议（按天） ---
+  if (req.method === 'GET' && pathname === '/api/meal') {
+    return sendJson(res, 200, { advice: latestOfKind(store, user.id, 'meal_day') });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/meal/generate') {
+    try {
+      const advice = await generateMealAdvice({ store, userId: user.id, provider: adviceProvider ?? provider });
+      return sendJson(res, 201, { advice });
+    } catch (error) {
+      return sendJson(res, 502, { error: describeError(error, adviceProvider ?? provider) });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/advice/unseen') {
@@ -247,7 +264,12 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
       return sendJson(res, 400, { error: `暂不支持的建议类型：${body.kind}` });
     }
     try {
-      const advice = await generateRunAdvice({ store, userId: user.id, provider: adviceProvider ?? provider });
+      const advice = await generateRunAdvice({
+        store,
+        userId: user.id,
+        provider: adviceProvider ?? provider,
+        variant: Number(body.variant ?? 0),
+      });
       return sendJson(res, 201, { advice, metrics: adviceMetrics(store, user.id) });
     } catch (error) {
       return sendJson(res, 502, { error: describeError(error) });

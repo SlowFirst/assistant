@@ -11,6 +11,7 @@ import { openStore } from '../db/index.mjs';
 import { hashToken } from '../core/auth.mjs';
 import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
 import { dueAt, isDue, nextRunAt, parseSchedule } from '../core/advice/schedule.mjs';
+import { buildMealEnvelope, pickMeals, isSafe, parseBudget, validateMealSlots } from '../core/advice/meal-rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = path.join(HERE, '..', 'data', `smoke-${Date.now()}.db`);
@@ -239,8 +240,49 @@ async function main() {
   testAdviceSchedule();
   await testAdviceApi();
   await testManualFact();
+  testMealRules();
 
   console.log(`\n全部通过（${passed} 项检查）`);
+}
+
+/** 饮食规则：过敏/备孕硬过滤、预算解析、三餐不重复、数字不可改。 */
+function testMealRules() {
+  // 明确说"不过敏" → 不能自作聪明过滤花生
+  const noAllergy = buildMealEnvelope([{ domain: 'diet', key: 'allergies', value: '爱吃花生，也不过敏' }]);
+  assert.equal(noAllergy.allergens.length, 0, '"也不过敏" 时不该过滤任何东西');
+  assert.equal(noAllergy.noAllergy, true);
+
+  // 真过敏 → 过滤掉含过敏原的菜
+  const allergic = buildMealEnvelope([{ domain: 'diet', key: 'allergies', value: '花生过敏，海鲜过敏' }]);
+  assert.deepEqual([...allergic.allergens].sort(), ['海鲜', '花生'].sort());
+  assert.equal(isSafe({ tags: ['海鲜'], flags: [] }, allergic), false, '海鲜过敏不该出现海鲜');
+  assert.equal(isSafe({ tags: ['蛋'], flags: [] }, allergic), true, '没有蛋过敏就允许蛋');
+
+  // 备孕 → 避开生食
+  const pregnant = buildMealEnvelope([{ domain: 'health', key: 'injury_or_limit', value: '正在备孕' }]);
+  assert.equal(pregnant.special, true);
+  assert.equal(isSafe({ tags: [], flags: ['生食'] }, pregnant), false, '备孕不该出现生食');
+
+  // 预算：有数字才算
+  assert.equal(parseBudget('每周 500 元'), 500);
+  assert.equal(parseBudget('能不花就不花'), null);
+
+  // 三餐齐全且不重复
+  const plan = pickMeals(noAllergy, new Date(2026, 10, 1));
+  assert.equal(plan.slots.length, 3, '应当给出早中晚三餐');
+  assert.equal(new Set(plan.slots.map((slot) => slot.title)).size, 3, '三餐不该重复');
+
+  // 校验：价格被改 / 菜名被换 都要拒绝
+  const good = plan.slots.map((slot) => ({ id: slot.id, why: `${slot.title}蛋白质够，约 ${slot.cost} 元` }));
+  assert.ok(validateMealSlots(good, plan.slots), '原文应当通过');
+
+  const badPrice = plan.slots.map((slot) => ({ id: slot.id, why: `${slot.title}不错，约 999 元` }));
+  assert.equal(validateMealSlots(badPrice, plan.slots), null, '编造价格应当拒绝');
+
+  const badDish = plan.slots.map((slot) => ({ id: slot.id, why: '换了一道别的菜，约 10 元' }));
+  assert.equal(validateMealSlots(badDish, plan.slots), null, '换了菜名应当拒绝');
+
+  step('饮食规则：过敏/备孕过滤 / 预算 / 三餐不重复 / 数字不可改');
 }
 
 /** 规则层：跑量上限、伤病降级、模型改数字无效。 */
@@ -276,7 +318,6 @@ function testAdviceRules() {
   const slots = buildSlots(env);
   assert.equal(slots.length, 3);
   assert.equal(slots[0].title, '低冲击有氧', '有伤病时不该开跑');
-
   // 模型擅自改数字，必须被骨架覆盖
   const merged = validateSlots(
     slots.map((s) => ({
@@ -290,7 +331,22 @@ function testAdviceRules() {
   assert.ok(merged, '字段齐全时应当通过校验');
   assert.equal(merged[0].minutes, slots[0].minutes, '分钟数必须来自骨架');
   assert.equal(validateSlots([{ id: 'main', why: '太短', alternative: '' }], slots), null, '缺卡片应当判无效');
-  step('建议规则：跑量上限 / 伤病降级 / 数字不可篡改');
+
+  // 变体：换一个要真的换项目，时长不变
+  const variant1 = buildSlots(env, { variant: 1 });
+  assert.notEqual(variant1[0].title, slots[0].title, '"换一个" 应当换项目');
+  assert.equal(variant1[0].minutes, slots[0].minutes, '换项目不该改时长');
+
+  // 上周回访影响本周的量
+  const down = buildEnvelope(facts, { lastCheckin: 'none' });
+  const hold = buildEnvelope(facts, { lastCheckin: 'partial' });
+  const up = buildEnvelope(facts, { lastCheckin: 'done' });
+  assert.ok(down.weeklyCapKm < hold.weeklyCapKm, '没做成应当减量');
+  assert.ok(hold.weeklyCapKm < up.weeklyCapKm, '只做一部分应当不加量');
+  assert.match(down.rationale, /没做成/, '理由里要说明为什么减');
+  assert.match(buildSlots(down)[0].title, /轻松版/, '减量时标题要标明轻松版');
+
+  step('建议规则：跑量上限 / 伤病降级 / 数字不可篡改 / 变体 / 回访调量');
 }
 
 /** 定时策略：触发日、是否到点、下一次。 */
@@ -414,6 +470,24 @@ async function testAdviceApi() {
     assert.equal(afterCheckin.advice, null, '回访过就不该再提示');
 
     step('完成回访：执行率');
+
+    // --- 回访结果回灌：上周"没做" → 本周减量 ---
+    store.run(
+      `insert into advice(user_id, kind, week_key, generated_at, payload, status, checkin)
+       values (1, 'run_week', '2020-W02', ?, '{}', 'accepted', 'none')`,
+      [new Date().toISOString()],
+    );
+    store.save();
+
+    const adjusted = await post(`${url}/api/advice/generate`, {});
+    assert.equal(adjusted.advice.adjust.level, 'down', '上周没做 → 本周降量');
+    assert.match(adjusted.advice.slots[0].title, /轻松版/, '降量时卡片要标明轻松版');
+    assert.ok(
+      adjusted.advice.envelope.weeklyCapKm < 15,
+      `本周上限应当低于基线 15 公里，实际 ${adjusted.advice.envelope.weeklyCapKm}`,
+    );
+
+    step('回访回灌：没做就减量');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();

@@ -1,24 +1,26 @@
 // 建议生成：规则算骨架，模型写措辞，最后用骨架覆盖数字。
 import { buildEnvelope, buildSlots, validateSlots } from './rules.mjs';
-import { saveAdvice, weekKey, findWeekAdvice, refreshAdvice, supersedeAdvice } from './store.mjs';
+import { saveAdvice, weekKey, findWeekAdvice, refreshAdvice, supersedeAdvice, weekIndex } from './store.mjs';
 import { completenessOf } from '../memory.mjs';
 
-export async function generateRunAdvice({ store, userId, provider, now = new Date() }) {
+export async function generateRunAdvice({ store, userId, provider, now = new Date(), variant = 0 }) {
   const facts = store.all(
     "select domain, key, value, evidence from profile_facts where user_id = ? and status = 'active'",
     [userId],
   );
 
-  const envelope = buildEnvelope(facts, { now });
-  const skeleton = buildSlots(envelope);
+  const week = weekKey(now);
+  // 上周做完了没有，决定这周加量 / 持平 / 减量
+  const lastCheckin = previousCheckin(store, userId, week);
+
+  const envelope = buildEnvelope(facts, { now, lastCheckin });
+  const skeleton = buildSlots(envelope, { variant });
   const phrased = await phraseSlots({ provider, skeleton, facts, envelope });
   const slots = validateSlots(phrased, skeleton, envelope) ?? skeleton;
 
   if (phrased && slots === skeleton) {
     console.warn('[advice] 措辞未通过校验，改用默认文案：', JSON.stringify(phrased).slice(0, 240));
   }
-
-  const week = weekKey(now);
 
   const payload = {
     kind: 'run_week',
@@ -28,6 +30,10 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
     slots,
     // 让卡片能自证"为什么是这个量"
     basis: envelope.rationale,
+    // "换一个"换的是项目，不是数字；把变体记下来，下次接着往后换
+    variant: (skeleton[0]?.variant ?? 0),
+    // 上周回访对本周的影响（start 表示没有上周数据）
+    adjust: envelope.adjust,
     // 特殊情况单独提示：不替用户判断，只提醒先确认
     safety: envelope.specialState
       ? '有备孕/孕期相关的限制：本计划按最保守方案给出，强度请先和医生确认。'
@@ -64,6 +70,20 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
   });
 
   return { id, ...payload };
+}
+
+/** 找上一周（不是本周）那份计划的回访结果。 */
+function previousCheckin(store, userId, currentWeek) {
+  const rows = store.all(
+    `select week_key, checkin from advice
+      where user_id = ? and kind = 'run_week' and week_key is not null
+      order by id desc limit 8`,
+    [userId],
+  );
+
+  const current = weekIndex(currentWeek);
+  const previous = rows.find((row) => weekIndex(row.week_key) < current);
+  return previous?.checkin ?? null;
 }
 
 /** 让模型改写每张卡的 why / alternative；失败就保留骨架里的默认措辞。 */
