@@ -1,6 +1,6 @@
 // 建议生成：规则算骨架，模型写措辞，最后用骨架覆盖数字。
 import { buildEnvelope, buildSlots, validateSlots } from './rules.mjs';
-import { saveAdvice, weekKey, findWeekAdvice, refreshAdvice, supersedeAdvice, weekIndex } from './store.mjs';
+import { saveAdvice, weekKey, findWeekAdvice, refreshAdvice, supersedeAdvice, weekIndex, recentSwapNotes } from './store.mjs';
 import { completenessOf } from '../memory.mjs';
 import { withTimeout } from '../util/timeout.mjs';
 
@@ -13,9 +13,16 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
   const week = weekKey(now);
   // 上周做完了没有，决定这周加量 / 持平 / 减量
   const lastCheckin = previousCheckin(store, userId, week);
+  // "换一个"时说的原因：决定避开哪个项目、要不要减量、排哪天
+  const tuning = readTuning(store, userId);
 
   const envelope = buildEnvelope(facts, { now, lastCheckin });
-  const skeleton = buildSlots(envelope, { variant });
+  const skeleton = buildSlots(envelope, {
+    variant,
+    exclude: tuning.exclude,
+    when: tuning.when,
+    lighter: tuning.lighter,
+  });
   // 模型超过 8 秒就不等了，先用骨架文案——手机上等十几秒会觉得"点了没反应"
   const phrased = await withTimeout(phraseSlots({ provider, skeleton, facts, envelope }), 8000, 'advice');
   const slots = validateSlots(phrased, skeleton, envelope) ?? skeleton;
@@ -36,6 +43,8 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
     variant: (skeleton[0]?.variant ?? 0),
     // 上周回访对本周的影响（start 表示没有上周数据）
     adjust: envelope.adjust,
+    // "换一个"原因带来的调整：文案给用户看，证明系统听进去了
+    tuning: tuning.summary || null,
     // 特殊情况单独提示：不替用户判断，只提醒先确认
     safety: envelope.specialState
       ? '有备孕/孕期相关的限制：本计划按最保守方案给出，强度请先和医生确认。'
@@ -72,6 +81,45 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
   });
 
   return { id, ...payload };
+}
+
+/**
+ * 把"换一个"的原因翻译成生成参数。
+ * 只认三种：太累 / 不喜欢这个项目 / 时间不合适。
+ */
+function readTuning(store, userId) {
+  const notes = recentSwapNotes(store, userId, { withinDays: 21, limit: 5 });
+
+  const exclude = [];
+  let lighter = false;
+  let movedDay = false;
+
+  for (const note of notes) {
+    const reason = String(note.feedback_note ?? '').trim();
+
+    if (reason === 'tired') lighter = true;
+    if (reason === 'time') movedDay = true;
+
+    if (reason === 'dislike') {
+      try {
+        const payload = JSON.parse(note.payload ?? '{}');
+        const title = payload?.slots?.[0]?.title;
+        if (title) {
+          const activity = String(title).replace('（轻松版）', '');
+          if (!exclude.includes(activity)) exclude.push(activity);
+        }
+      } catch {
+        /* 旧数据没有 payload，忽略 */
+      }
+    }
+  }
+
+  const parts = [];
+  if (lighter) parts.push('上次你说太累，这次把量减了一成');
+  if (exclude.length) parts.push(`上次你换掉了「${exclude.join('、')}」，这次没再推`);
+  if (movedDay) parts.push('上次你说时间不合适，这次挪到周日');
+
+  return { exclude, lighter, when: movedDay ? '周日' : '周六', summary: parts.join('；') };
 }
 
 /** 找上一周（不是本周）那份计划的回访结果。 */

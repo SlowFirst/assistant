@@ -100,7 +100,7 @@ async function generate(variant) {
 
 let busy = false;
 
-async function feedback(id, action) {
+async function feedback(id, action, note) {
   if (busy) return;
   busy = true;
 
@@ -119,7 +119,10 @@ async function feedback(id, action) {
     // "换一个"：换的是项目，不是数字——把变体往后推一格
     const nextVariant = ((latest?.payload?.variant ?? 0) + 1) % 3;
 
-    await api(`/api/advice/${id}/feedback`, { method: 'POST', body: { action } });
+    await api(`/api/advice/${id}/feedback`, {
+      method: 'POST',
+      body: note ? { action, note } : { action },
+    });
     if (action === 'swap') await generate(nextVariant);
     else await load();
   } catch (error) {
@@ -229,6 +232,14 @@ function renderPlan(item) {
     el.cards.append(adjust);
   }
 
+  // 上次"换一个"的原因带来的调整
+  if (item.payload.tuning) {
+    const tune = document.createElement('p');
+    tune.className = 'plan-adjust';
+    tune.textContent = item.payload.tuning;
+    el.cards.append(tune);
+  }
+
   const slots = item.payload.slots ?? [];
   const totalMinutes = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);
 
@@ -319,12 +330,36 @@ function planActions(item) {
   buttons.className = 'plan-buttons';
   buttons.append(
     actionButton('采纳这份', 'primary', () => feedback(item.id, 'accept')),
-    actionButton('换一个', '', () => feedback(item.id, 'swap')),
+    actionButton('换一个', '', () => askSwapReason(item, bar)),
     actionButton('不想要', 'danger', () => feedback(item.id, 'reject')),
   );
 
   bar.append(hint, buttons);
   return bar;
+}
+
+/**
+ * 换一个之前问一句为什么。
+ * 这句话会喂给下次生成：太累→减量，不喜欢→不再推，时间不合适→挪到周日。
+ */
+function askSwapReason(item, bar) {
+  const hint = document.createElement('span');
+  hint.className = 'plan-hint';
+  hint.textContent = '为什么换？';
+
+  const buttons = document.createElement('div');
+  buttons.className = 'plan-buttons';
+
+  for (const [reason, label] of [
+    ['tired', '太累'],
+    ['dislike', '不喜欢这个项目'],
+    ['time', '时间不合适'],
+  ]) {
+    buttons.append(actionButton(label, '', () => feedback(item.id, 'swap', reason)));
+  }
+  buttons.append(actionButton('跳过', '', () => feedback(item.id, 'swap')));
+
+  bar.replaceChildren(hint, buttons);
 }
 
 function statusLine(item) {

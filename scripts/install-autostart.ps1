@@ -29,9 +29,16 @@ $action = New-ScheduledTaskAction `
   -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $daemon) `
   -WorkingDirectory $root
 
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 # 等登录后 30 秒再起，避开开机时磁盘和网络还没就绪
-$trigger.Delay = 'PT30S'
+$triggerLogon.Delay = 'PT30S'
+
+# 兜底：每 5 分钟再看一眼。
+# 守护脚本自己是单实例（data/daemon.lock），重复触发只会立刻退出，
+# 但万一守护进程被系统杀掉（休眠/注销），下一次触发会把它补回来。
+$triggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
+  -RepetitionInterval (New-TimeSpan -Minutes 5) `
+  -RepetitionDuration (New-TimeSpan -Days 3650)
 
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
@@ -49,10 +56,10 @@ $principal = New-ScheduledTaskPrincipal `
 Register-ScheduledTask `
   -TaskName $taskName `
   -Action $action `
-  -Trigger $trigger `
+  -Trigger @($triggerLogon, $triggerRepeat) `
   -Settings $settings `
   -Principal $principal `
-  -Description '小助：登录后自动启动本地模型与应用，并每分钟自检' `
+  -Description '小助：登录后启动本地模型与应用；每分钟自检，任务每 5 分钟兜底一次' `
   -Force | Out-Null
 
 $task = Get-ScheduledTask -TaskName $taskName

@@ -68,6 +68,23 @@ export function latestOfKind(store, userId, kind) {
   return row ? hydrate(row) : null;
 }
 
+/**
+ * 最近的"换一个"原因。
+ * 用户换方案时说的那句话，比点击行为更能说明哪里不对。
+ */
+export function recentSwapNotes(store, userId, { withinDays = 21, limit = 5, now = new Date() } = {}) {
+  const since = new Date(now.getTime() - withinDays * 86400000).toISOString();
+  return store.all(
+    // superseded 也算：换掉之后再生成一份，旧记录会从 swapped 变成 superseded，
+    // 但用户当时说的原因还得继续生效
+    `select id, week_key, payload, feedback_note, acted_at from advice
+      where user_id = ? and kind = 'run_week' and status in ('swapped', 'superseded')
+        and feedback_note is not null and coalesce(acted_at, generated_at) >= ?
+      order by id desc limit ?`,
+    [userId, since, limit],
+  );
+}
+
 /** 未读提醒：定时生成的计划，用户还没看过。默认只看运动周计划。 */
 export function latestUnseen(store, userId, kind = 'run_week') {
   const row = store.get(
@@ -230,7 +247,10 @@ export function toCsv(store, userId, limit = 200) {
       row.acted_at ?? '',
       row.checkin ?? '',
       row.payload?.title ?? '',
-      (row.payload?.slots ?? []).map((s) => `${s.title}(${s.minutes}min)`).join(' '),
+      (row.payload?.slots ?? [])
+        // 运动卡有 minutes，饮食卡只有 cost——别再导出 undefinedmin
+        .map((s) => `${s.title}(${s.minutes != null ? `${s.minutes}min` : `${s.cost ?? '?'}元`})`)
+        .join(' '),
     ].map(csvCell);
     lines.push(cells.join(','));
   }

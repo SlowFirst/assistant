@@ -10,6 +10,8 @@ import { createMockProvider } from '../core/llm/mock.mjs';
 import { openStore } from '../db/index.mjs';
 import { hashToken } from '../core/auth.mjs';
 import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
+import { generateRunAdvice } from '../core/advice/run.mjs';
+import { toCsv } from '../core/advice/store.mjs';
 import { dueAt, isDue, nextRunAt, parseSchedule } from '../core/advice/schedule.mjs';
 import { buildMealEnvelope, pickMeals, isSafe, parseBudget, validateMealSlots } from '../core/advice/meal-rules.mjs';
 import net from 'node:net';
@@ -247,8 +249,68 @@ async function main() {
   testMealRules();
   await testEmailNotify();
   await testChatConcurrency();
+  await testAdviceTuning();
 
   console.log(`\n全部通过（${passed} 项检查）`);
+}
+
+/** "换一个"的原因要真的影响下次生成；CSV 里饮食卡不能导出 undefined。 */
+async function testAdviceTuning() {
+  const db = path.join(HERE, '..', 'data', `smoke-tune-${Date.now()}.db`);
+
+  const store = await openStore(db);
+  store.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  store.run(
+    `insert into profile_facts(user_id, domain, key, value, confidence, source, status, valid_from, updated_at)
+     values (1, 'exercise', 'routine', '每周跑 3 次，每次 5 公里', 1, 'manual', 'active', ?, ?)`,
+    [new Date().toISOString(), new Date().toISOString()],
+  );
+  store.save();
+
+  // 第一份：正常（无模型，直接用骨架文案）
+  const first = await generateRunAdvice({ store, userId: 1, provider: null });
+  assert.equal(first.slots[0].title, '慢跑', '有跑量基础时默认推慢跑');
+
+  // 用户换掉了它，并说"不喜欢这个项目"
+  store.run("update advice set status = 'swapped', feedback_note = 'dislike' where id = ?", [first.id]);
+  store.save();
+
+  const second = await generateRunAdvice({ store, userId: 1, provider: null, variant: 0 });
+  assert.notEqual(second.slots[0].title, '慢跑', '说过不喜欢的项目不该再推');
+  assert.match(second.tuning ?? '', /慢跑/, '要在计划里说明为什么调整');
+
+  // "太累" → 时长降一成或标轻松版
+  store.run("update advice set feedback_note = 'tired' where id = ?", [first.id]);
+  store.save();
+  const third = await generateRunAdvice({ store, userId: 1, provider: null, variant: 0 });
+  assert.ok(
+    third.slots[0].minutes < second.slots[0].minutes || third.slots[0].title.includes('轻松版'),
+    '"太累"应当减量',
+  );
+
+  // "时间不合适" → 挪到周日
+  store.run("update advice set feedback_note = 'time' where id = ?", [first.id]);
+  store.save();
+  const fourth = await generateRunAdvice({ store, userId: 1, provider: null, variant: 0 });
+  assert.equal(fourth.slots[0].when, '周日', '"时间不合适"应当换天');
+
+  // CSV：饮食卡没有 minutes，不能导出 undefinedmin
+  store.run(
+    `insert into advice(user_id, kind, week_key, generated_at, payload, status)
+     values (1, 'meal_day', '2026-11-01', ?, ?, 'shown')`,
+    [new Date().toISOString(), JSON.stringify({ title: '今日三餐', slots: [{ title: '牛肉面', cost: 20 }] })],
+  );
+  store.save();
+
+  const csv = toCsv(store, 1);
+  assert.ok(csv.includes('20元'), '饮食卡应当导出价格');
+  assert.ok(!csv.includes('undefined'), 'CSV 里不该出现 undefined');
+
+  store.close();
+  fs.rmSync(db, { force: true });
+  fs.rmSync(`${db}.tmp`, { force: true });
+
+  step('换一个的原因：避开项目 / 减量 / 换天 / CSV 兜底');
 }
 
 /** 饮食规则：过敏/备孕硬过滤、预算解析、三餐不重复、数字不可改。 */

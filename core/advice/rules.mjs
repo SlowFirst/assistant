@@ -107,11 +107,11 @@ export function toNumber(token) {
 }
 
 /** 生成计划骨架：数字与强度在这里定死，措辞留给模型。 */
-export function buildSlots(envelope, { variant = 0 } = {}) {
+export function buildSlots(envelope, { variant = 0, exclude = [], when = '周六', lighter = false } = {}) {
   const { injuryLimited, minutesPerSession, weeklyCapKm, sessions, specialState, adjust } = envelope;
 
   // 变体：约束不变，只换项目——"换一个"才真的换一个
-  const activities = specialState
+  const allActivities = specialState
     ? ['散步', '快走', '室内拉伸 + 靠墙静蹲']
     : injuryLimited
       ? ['低冲击有氧', '快走', '游泳或水中走']
@@ -119,15 +119,22 @@ export function buildSlots(envelope, { variant = 0 } = {}) {
         ? ['慢跑', '常规跑', '变速跑']
         : ['快走 + 慢跑交替', '慢跑', '走跑结合'];
 
-  const index = Math.abs(Number(variant) || 0) % activities.length;
-  const lighter = adjust?.level === 'down';
-  const title = lighter ? `${activities[index]}（轻松版）` : activities[index];
+  // 用户说过"不喜欢这个项目"的，先排除；全被排掉就退回原列表
+  const allowed = allActivities.filter((activity) => !exclude.includes(activity));
+  const activities = allowed.length ? allowed : allActivities;
 
-  const minutes = specialState
+  const index = Math.abs(Number(variant) || 0) % activities.length;
+  const eased = lighter || adjust?.level === 'down';
+  const title = eased ? `${activities[index]}（轻松版）` : activities[index];
+
+  const baseMinutes = specialState
     ? clamp(minutesPerSession, 15, 30)
     : injuryLimited
       ? clamp(minutesPerSession, 15, 45)
       : minutesPerSession;
+
+  // "太累"这种反馈：量再降 10%，但保底 15 分钟
+  const minutes = lighter ? clamp(Math.round(baseMinutes * 0.9), 15, 60) : baseMinutes;
 
   const intensity = specialState
     ? '能正常说话，不喘'
@@ -149,7 +156,7 @@ export function buildSlots(envelope, { variant = 0 } = {}) {
       ? '关节有不适就改成 15 分钟拉伸，不要硬撑。'
       : '下雨或太累：换成室内快走 20 分钟，效果接近。';
 
-  const main = { id: 'main', title, when: '周六', minutes, intensity, why, alternative, variant: index };
+  const main = { id: 'main', title, when, minutes, intensity, why, alternative, variant: index };
 
   const support = specialState
     ? {
