@@ -39,9 +39,18 @@ export function refreshAdvice(store, id, { payload, context = null, now = new Da
   store.save();
 }
 
+/** 只改 payload（周中调整用）：不动状态、不动生成时间。 */
+export function updateAdvicePayload(store, userId, id, payload) {
+  const row = store.get('select id from advice where id = ? and user_id = ?', [id, userId]);
+  if (!row) return null;
+
+  store.run('update advice set payload = ? where id = ?', [JSON.stringify(payload), id]);
+  store.save();
+  return hydrate(store.get('select * from advice where id = ?', [id]));
+}
+
 /** 已经表过态又重新生成：旧的退位，保留历史但不参与"本周"统计。 */
-export function supersedeAdvice(store, id, now = new Date().toISOString()) {
-  store.run("update advice set status = 'superseded', acted_at = ? where id = ?", [now, id]);
+export function supersedeAdvice(store, id, now = new Date().toISOString()) {  store.run("update advice set status = 'superseded', acted_at = ? where id = ?", [now, id]);
   store.save();
 }
 

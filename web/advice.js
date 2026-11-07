@@ -240,6 +240,15 @@ function renderPlan(item) {
     el.cards.append(tune);
   }
 
+  // 周中调整过：说明改了什么，别让人以为计划自己变了
+  const lastAdjust = item.payload.adjustments?.[item.payload.adjustments.length - 1];
+  if (lastAdjust?.note) {
+    const line = document.createElement('p');
+    line.className = 'plan-adjust';
+    line.textContent = `已调整：${lastAdjust.note}`;
+    el.cards.append(line);
+  }
+
   const slots = item.payload.slots ?? [];
   const totalMinutes = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);
 
@@ -331,11 +340,46 @@ function planActions(item) {
   buttons.append(
     actionButton('采纳这份', 'primary', () => feedback(item.id, 'accept')),
     actionButton('换一个', '', () => askSwapReason(item, bar)),
+    actionButton('调整', '', () => askAdjustment(item, bar)),
     actionButton('不想要', 'danger', () => feedback(item.id, 'reject')),
   );
 
   bar.append(hint, buttons);
   return bar;
+}
+
+/**
+ * 周中调整：计划已经定了，但现实变了。
+ * 没空 → 换天；不舒服 → 减量。都不重新生成。
+ */
+function askAdjustment(item, bar) {
+  const hint = document.createElement('span');
+  hint.className = 'plan-hint';
+  hint.textContent = '怎么调？';
+
+  const buttons = document.createElement('div');
+  buttons.className = 'plan-buttons';
+  buttons.append(
+    actionButton('今天没空', '', () => adjust(item.id, 'busy')),
+    actionButton('身体不舒服', '', () => adjust(item.id, 'unwell')),
+    actionButton('取消', '', () => load()),
+  );
+
+  bar.replaceChildren(hint, buttons);
+}
+
+async function adjust(id, reason) {
+  if (busy) return;
+  busy = true;
+  try {
+    await api(`/api/advice/${id}/adjust`, { method: 'POST', body: { reason } });
+    await load();
+  } catch (error) {
+    el.empty.hidden = false;
+    el.empty.textContent = `调整失败：${error.message}`;
+  } finally {
+    busy = false;
+  }
 }
 
 /**

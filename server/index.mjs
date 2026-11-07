@@ -13,6 +13,8 @@ import { listConversations, createConversation, getMessages, runChatTurn, findCo
 import { createLlmExtractor } from '../core/extract.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
 import { generateMealAdvice } from '../core/advice/meal.mjs';
+import { buildWeeklyReview } from '../core/advice/review.mjs';
+import { applyAdjustment } from '../core/advice/adjust.mjs';
 import {
   listAdvice,
   recordFeedback,
@@ -23,6 +25,8 @@ import {
   pendingCheckin,
   recordCheckin,
   latestOfKind,
+  getAdvice,
+  updateAdvicePayload,
 } from '../core/advice/store.mjs';
 import { startAdviceScheduler } from '../core/advice/scheduler.mjs';
 import { notifyConfig, describeNotify } from '../core/notify/index.mjs';
@@ -245,6 +249,10 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
     return sendJson(res, 200, { advice: pendingCheckin(store, user.id) });
   }
 
+  if (req.method === 'GET' && pathname === '/api/review') {
+    return sendJson(res, 200, { review: buildWeeklyReview(store, user.id) });
+  }
+
   const checkinMatch = pathname.match(/^\/api\/advice\/(\d+)\/checkin$/);
   if (req.method === 'POST' && checkinMatch) {
     const id = Number(checkinMatch[1]);
@@ -252,6 +260,19 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
     const result = recordCheckin(store, user.id, id, String(body.result ?? ''));
     if (!result) return sendJson(res, 404, { error: '建议不存在' });
     return sendJson(res, 200, { result, metrics: adviceMetrics(store, user.id) });
+  }
+
+  // 周中调整：没空就换天，不舒服就减量，不重新生成
+  const adjustMatch = pathname.match(/^\/api\/advice\/(\d+)\/adjust$/);
+  if (req.method === 'POST' && adjustMatch) {
+    const id = Number(adjustMatch[1]);
+    const body = await readJson(req);
+    const current = getAdvice(store, user.id, id);
+    if (!current) return sendJson(res, 404, { error: '建议不存在' });
+
+    const { payload, note } = applyAdjustment(current.payload, String(body.reason ?? ''));
+    const advice = updateAdvicePayload(store, user.id, id, payload);
+    return sendJson(res, 200, { advice, note });
   }
 
   const seenMatch = pathname.match(/^\/api\/advice\/(\d+)\/seen$/);

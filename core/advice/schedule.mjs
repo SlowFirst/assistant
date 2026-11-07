@@ -11,6 +11,21 @@ export function parseSchedule(env = process.env) {
   return { enabled, weekday, hour: hour || 0, minute: minute || 0 };
 }
 
+/**
+ * 每周复盘的触发时刻：默认周一 20:00。
+ * 放周一而不是周日，是因为"回访"要等这一周真正结束才问得到；
+ * 周一早上催回访、晚上出复盘，中间留了一整天给用户点。
+ */
+export function parseReviewSchedule(env = process.env) {
+  const enabled = String(env.ASSISTANT_REVIEW_AUTO ?? 'on').toLowerCase() !== 'off';
+  const weekday = clampInt(Number(env.ASSISTANT_REVIEW_WEEKDAY ?? 1), 1, 7);
+  const [hour, minute] = String(env.ASSISTANT_REVIEW_TIME ?? '20:00')
+    .split(':')
+    .map((part) => clampInt(Number(part), 0, 59));
+
+  return { enabled, weekday, hour: hour || 0, minute: minute || 0 };
+}
+
 /** 本周的触发时刻（周一为一周起点）。 */
 export function dueAt(now, schedule) {
   const day = now.getDay() || 7; // 周日 → 7

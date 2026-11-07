@@ -69,7 +69,21 @@ export function checkinMessage(advice, url) {
   };
 }
 
+/** 每周复盘：把上周的计划、结果、对比讲清楚。 */
+export function reviewMessage(review, url) {
+  return {
+    subject: review.subject,
+    text: [review.text, '', `打开看看：${url}/advice.html`].join('\n'),
+  };
+}
+
 /** 去重登记：同一 (user, kind, ref) 只发一次。 */
+export function wasSent(store, userId, kind, ref) {
+  return Boolean(
+    store.get('select id from notifications where user_id = ? and kind = ? and ref = ?', [userId, kind, ref]),
+  );
+}
+
 export function markSent(store, userId, kind, ref) {
   const exists = store.get('select id from notifications where user_id = ? and kind = ? and ref = ?', [
     userId,

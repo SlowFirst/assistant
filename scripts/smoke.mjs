@@ -12,6 +12,9 @@ import { hashToken } from '../core/auth.mjs';
 import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
 import { toCsv } from '../core/advice/store.mjs';
+import { buildWeeklyReview } from '../core/advice/review.mjs';
+import { applyAdjustment } from '../core/advice/adjust.mjs';
+import { wasSent } from '../core/notify/index.mjs';
 import { dueAt, isDue, nextRunAt, parseSchedule } from '../core/advice/schedule.mjs';
 import { buildMealEnvelope, pickMeals, isSafe, parseBudget, validateMealSlots } from '../core/advice/meal-rules.mjs';
 import net from 'node:net';
@@ -250,6 +253,8 @@ async function main() {
   await testEmailNotify();
   await testChatConcurrency();
   await testAdviceTuning();
+  await testWeeklyReview();
+  testAdjustment();
 
   console.log(`\n全部通过（${passed} 项检查）`);
 }
@@ -434,6 +439,91 @@ async function testChatConcurrency() {
     fs.rmSync(db, { force: true });
     fs.rmSync(`${db}.tmp`, { force: true });
   }
+}
+
+/** 周中调整：没空换天、不舒服减量，都不重新生成。 */
+function testAdjustment() {
+  const payload = {
+    slots: [
+      { id: 'main', title: '快走', when: '周六', minutes: 40, intensity: '能说话但略喘' },
+      { id: 'support', title: '轻活动', when: '周日', minutes: 20 },
+    ],
+  };
+
+  const busy = applyAdjustment(payload, 'busy');
+  assert.equal(busy.payload.slots[0].when, '周日', '没空应当换天');
+  assert.equal(busy.payload.slots[0].minutes, 40, '换天不该改量');
+  assert.match(busy.note, /挪到周日/);
+  assert.equal(busy.payload.adjustments.length, 1);
+  assert.equal(payload.slots[0].when, '周六', '不能改动原对象');
+
+  const unwell = applyAdjustment(payload, 'unwell');
+  assert.equal(unwell.payload.slots[0].minutes, 24, '不舒服按 0.6 减量');
+  assert.match(unwell.payload.slots[0].title, /不舒服版/);
+  assert.match(unwell.payload.slots[0].why, /24 分钟/);
+
+  // 再调一次不会重复叠加后缀
+  const twice = applyAdjustment(unwell.payload, 'unwell');
+  assert.equal((twice.payload.slots[0].title.match(/不舒服版/g) ?? []).length, 1);
+
+  assert.throws(() => applyAdjustment(payload, 'unknown'), /未知的调整原因/);
+
+  step('周中调整：没空换天 / 不舒服减量 / 不改原对象');
+}
+
+/** 周复盘：取刚结束的一周、写清结果与对比、同一周只发一次。 */
+async function testWeeklyReview() {
+  const base = new Date(2026, 10, 9, 10, 0); // 2026-11-09 周一，当前周 W46
+
+  const row = (week, status, checkin, title = '散步', minutes = 30) => ({
+    id: Math.floor(Math.random() * 1e6),
+    week_key: week,
+    status,
+    checkin,
+    payload: JSON.stringify({ slots: [{ title, minutes }] }),
+  });
+
+  const makeStore = (rows) => ({ all: () => rows });
+
+  const review = buildWeeklyReview(
+    makeStore([
+      row('2026-W45', 'accepted', 'done'),
+      row('2026-W44', 'accepted', 'partial'),
+      row('2026-W43', 'accepted', null),
+    ]),
+    1,
+    { now: base },
+  );
+
+  assert.equal(review.week, '2026-W45');
+  assert.match(review.text, /结果：都做了/);
+  assert.match(review.text, /对比：上一周你做了一部分/);
+  assert.match(review.text, /连续 3 周/, '连续采纳要数出来');
+  assert.match(review.text, /保持这个节奏/);
+
+  // 没回访的那一周
+  const unchecked = buildWeeklyReview(makeStore([row('2026-W45', 'accepted', null)]), 1, { now: base });
+  assert.match(unchecked.text, /还没回访/);
+  assert.match(unchecked.advice, /点一下回访/);
+
+  // 没有任何已结束的周
+  assert.equal(buildWeeklyReview(makeStore([]), 1, { now: base }), null, '没有历史时不该生成复盘');
+
+  // 同一周只发一次
+  const db = path.join(HERE, '..', 'data', `smoke-review-${Date.now()}.db`);
+  const store = await openStore(db);
+  store.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  store.save();
+
+  assert.equal(wasSent(store, 1, 'weekly_review', '2026-W45'), false);
+  markSent(store, 1, 'weekly_review', '2026-W45');
+  assert.equal(wasSent(store, 1, 'weekly_review', '2026-W45'), true, '同一周不该重复发');
+
+  store.close();
+  fs.rmSync(db, { force: true });
+  fs.rmSync(`${db}.tmp`, { force: true });
+
+  step('周复盘：结果 / 对比 / 连续周数 / 每周只发一次');
 }
 
 /** 邮件通知：用自己的假 SMTP 服务器验证协议，不联网。 */
@@ -694,6 +784,12 @@ async function testAdviceApi() {
     assert.equal(accepted.status, 'accepted');
     assert.equal(accepted.metrics.accepted, 1);
     assert.equal(accepted.metrics.adoptionRate, 1);
+
+    // 周中调整：换天不改量，且立刻落库
+    const shifted = await post(`${url}/api/advice/${created.advice.id}/adjust`, { reason: 'busy' });
+    assert.match(shifted.note, /挪到周日/);
+    assert.equal(shifted.advice.payload.slots[0].when, '周日');
+    assert.equal(shifted.advice.payload.slots[0].minutes, created.advice.slots[0].minutes, '换天不该改量');
 
     const list = await get(`${url}/api/advice`);
     assert.equal(list.items[0].status, 'accepted');
