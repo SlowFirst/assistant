@@ -24,21 +24,22 @@ if ($Remove) {
   exit 0
 }
 
+# 用 wscript 当宿主：powershell.exe 是控制台程序，即便是计划任务隐藏启动，
+# 每 5 分钟也会闪一下黑框。wscript 是 GUI 子系统，完全不出现窗口。
+$launcher = Join-Path $scriptRoot 'run-hidden.vbs'
+
 $action = New-ScheduledTaskAction `
-  -Execute 'powershell.exe' `
-  -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $watchdog) `
+  -Execute 'wscript.exe' `
+  -Argument ('//nologo "{0}" "{1}"' -f $launcher, $watchdog) `
   -WorkingDirectory $root
 
 $triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 # 等登录后 30 秒再起，避开开机时磁盘和网络还没就绪
 $triggerLogon.Delay = 'PT30S'
 
-# 兜底：每 5 分钟再看一眼。
-# 守护脚本自己是单实例（data/daemon.lock），重复触发只会立刻退出，
-# 但万一守护进程被系统杀掉（休眠/注销），下一次触发会把它补回来。
-$triggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
-  -RepetitionInterval (New-TimeSpan -Minutes 5) `
-  -RepetitionDuration (New-TimeSpan -Days 3650)
+# 只在登录时跑一次。开机后由看门狗拉起常驻的守护进程（它自己每 60 秒自检），
+# 不再每 5 分钟触发——定时触发会在某些机器上闪黑框，且对日常使用没有额外价值。
+# 代价：如果守护进程本身被系统杀掉，要等下次登录才会被补回来。
 
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
@@ -56,10 +57,10 @@ $principal = New-ScheduledTaskPrincipal `
 Register-ScheduledTask `
   -TaskName $taskName `
   -Action $action `
-  -Trigger @($triggerLogon, $triggerRepeat) `
+  -Trigger $triggerLogon `
   -Settings $settings `
   -Principal $principal `
-  -Description '小助：每 5 分钟检查一次，保证守护进程与模型/应用都在运行' `
+  -Description '小助：登录时启动，之后由常驻守护进程每 60 秒自检' `
   -Force | Out-Null
 
 $task = Get-ScheduledTask -TaskName $taskName
