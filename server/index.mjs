@@ -265,7 +265,8 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
 
   if (req.method === 'POST' && pathname === '/api/weigh-in') {
     const body = await readJson(req);
-    const latest = recordWeighIn(store, user.id, body.change);
+    // 可以只传 change，也可以只传 weight（方向由上次数字推出来）
+    const latest = recordWeighIn(store, user.id, { change: body.change, weight: body.weight });
     return sendJson(res, 201, { latest, due: weighInDue(store, user.id) });
   }
 

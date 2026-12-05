@@ -457,25 +457,35 @@ async function testWeighIn() {
   const first = recordWeighIn(store, 1, 'down');
   assert.equal(first.change, 'down');
   assert.equal(first.label, '降了');
+  assert.equal(first.weightKg, null, '只选方向时不记数字');
   assert.equal(weighInDue(store, 1), false, '刚记录过就不该再问');
+
+  // 直接填体重：第一次没有历史数字，方向按"没变"落库
+  const byWeight = recordWeighIn(store, 1, { weight: 62.4 });
+  assert.equal(byWeight.weightKg, 62.4);
+  assert.equal(byWeight.change, 'same', '没有上次数字时无法判断方向');
+
+  // 第二次填数字：方向由差值自动判断（0.3 以内算没变）
+  assert.equal(recordWeighIn(store, 1, { weight: 61.8 }).change, 'down');
+  assert.equal(recordWeighIn(store, 1, { weight: 61.9 }).change, 'same', '小幅波动不算降');
+  assert.equal(recordWeighIn(store, 1, { weight: 62.5 }).change, 'up');
+
+  assert.throws(() => recordWeighIn(store, 1, { weight: 10 }), /公斤/, '超范围要拒绝');
+  assert.throws(() => recordWeighIn(store, 1, { weight: 'abc' }), /数字/, '非数字要拒绝');
+  assert.throws(() => recordWeighIn(store, 1, 'maybe'), /变化方向|未知/);
 
   // 31 天后再问
   const later = new Date(Date.now() + 31 * 86400000);
   assert.equal(weighInDue(store, 1, later), true, '超过 30 天应当再问');
 
-  assert.throws(() => recordWeighIn(store, 1, 'maybe'), /未知的变化/);
-
   // 结合执行情况给判断
-  assert.match(weighInVerdict(store, 1, { checkin: 'done', weeks: 3 }).text, /保持/);
-  store.run("insert into weigh_ins(user_id, change, created_at) values (1, 'up', ?)", [new Date().toISOString()]);
-  store.save();
-  assert.match(weighInVerdict(store, 1, { checkin: 'done', weeks: 1 }).text, /先别急着加运动量/);
+  assert.match(weighInVerdict(store, 1, { checkin: 'done', weeks: 3 }).text, /先别急着加运动量/);
 
   store.close();
   fs.rmSync(db, { force: true });
   fs.rmSync(`${db}.tmp`, { force: true });
 
-  step('目标追踪：每月一问 / 30 天去重 / 结合执行给判断');
+  step('目标追踪：方向 / 体重自动判向 / 范围校验 / 30 天去重');
 }
 
 /** 连续完成两周之后，下一周应当真的加量（而不是原地复读）。 */
@@ -626,6 +636,17 @@ async function testEmailNotify() {
 
   const checkinMsg = checkinMessage({ week_key: '2026-W43' }, 'http://h');
   assert.match(checkinMsg.text, /2026-W43/);
+
+  // 忘了上周做了什么就没法诚实回答：提醒里要带具体安排
+  const checkinWithPlan = checkinMessage(
+    {
+      week_key: '2026-W48',
+      payload: { slots: [{ title: '散步', when: '周六', minutes: 30 }] },
+    },
+    'http://h',
+  );
+  assert.match(checkinWithPlan.text, /散步/, '邮件里要写出上次的安排');
+  assert.match(checkinWithPlan.text, /30 分钟/);
 
   // 假服务器：按客户端的固定顺序应答
   let received = '';

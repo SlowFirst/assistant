@@ -61,7 +61,7 @@ function renderWeighIn(data) {
   const meta = document.createElement('p');
   meta.className = 'checkin-meta';
   meta.textContent = data.latest
-    ? `上次记录：${data.latest.label}（${data.latest.at.slice(0, 10)}）`
+    ? `上次记录：${data.latest.label}${data.latest.weightKg ? `（${data.latest.weightKg} kg）` : ''} · ${data.latest.at.slice(0, 10)}`
     : '第一次记录，以后每月问一次。';
 
   const buttons = document.createElement('div');
@@ -75,18 +75,69 @@ function renderWeighIn(data) {
   ]) {
     buttons.append(
       actionButton(label, '', async () => {
-        try {
-          await api('/api/weigh-in', { method: 'POST', body: { change } });
-          el.weighin.hidden = true;
-        } catch (error) {
-          el.empty.hidden = false;
-          el.empty.textContent = `记录失败：${error.message}`;
-        }
+        await submitWeighIn({ change });
       }),
     );
   }
 
-  el.weighin.append(title, meta, buttons);
+  // 也可以直接填数字：填了数字，方向由上次的体重自动判断
+  const form = document.createElement('div');
+  form.className = 'weighin-form';
+
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.step = '0.1';
+  input.min = '20';
+  input.max = '300';
+  input.inputMode = 'decimal';
+  input.placeholder = '或者直接填体重（kg），例如 62.5';
+  input.setAttribute('aria-label', '体重（公斤）');
+
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'mini primary';
+  save.textContent = '记录';
+
+  const submit = async () => {
+    const value = Number(input.value);
+    if (!Number.isFinite(value) || value <= 0) {
+      input.focus();
+      return;
+    }
+    await submitWeighIn({ weight: value });
+  };
+
+  save.addEventListener('click', submit);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) submit();
+  });
+
+  form.append(input, save);
+  el.weighin.append(title, meta, buttons, form);
+}
+
+async function submitWeighIn(body) {
+  try {
+    const result = await api('/api/weigh-in', { method: 'POST', body });
+    const latest = result.latest ?? {};
+    el.weighin.hidden = false;
+    el.weighin.replaceChildren();
+
+    const done = document.createElement('h2');
+    const detail = latest.weightKg ? `${latest.weightKg} kg` : latest.label;
+    done.textContent = `已记录${detail ? `：${detail}` : ''}`;
+
+    const note = document.createElement('p');
+    note.className = 'checkin-meta';
+    note.textContent = latest.weightKg
+      ? `和上次比：${latest.label}。下个月再问。`
+      : '下个月再问。';
+
+    el.weighin.append(done, note);
+  } catch (error) {
+    el.empty.hidden = false;
+    el.empty.textContent = `记录失败：${error.message}`;
+  }
 }
 
 /** 上周的计划做完了没有——「采纳」不等于「做到」。 */
@@ -103,11 +154,21 @@ function renderCheckin(advice) {
   const title = document.createElement('h2');
   title.textContent = '上周的计划，完成得怎么样？';
 
-  const meta = document.createElement('p');
   const slots = advice.payload?.slots ?? [];
   const total = slots.reduce((sum, slot) => sum + (slot.minutes ?? 0), 0);
+
+  const meta = document.createElement('p');
   meta.className = 'checkin-meta';
   meta.textContent = `${advice.week_key ?? ''} · ${slots.length} 个动作 · 约 ${total} 分钟`;
+
+  // 上次做的是什么，直接列出来——忘了一周前的安排就没法诚实回答
+  const plan = document.createElement('ul');
+  plan.className = 'checkin-plan';
+  for (const slot of slots) {
+    const item = document.createElement('li');
+    item.textContent = `${slot.title} · ${slot.when ?? ''} · ${slot.minutes} 分钟`;
+    plan.append(item);
+  }
 
   const buttons = document.createElement('div');
   buttons.className = 'checkin-actions';
@@ -125,7 +186,7 @@ function renderCheckin(advice) {
     );
   }
 
-  el.checkin.append(title, meta, buttons);
+  el.checkin.append(title, meta, plan, buttons);
 }
 
 async function generate(variant) {

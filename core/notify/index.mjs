@@ -57,10 +57,16 @@ export function adviceMessage(advice, url) {
 
 /** 上周计划还没回访。 */
 export function checkinMessage(advice, url) {
+  const slots = advice?.payload?.slots ?? [];
+  const planLines = slots.map(
+    (slot) => `  · ${slot.title}${slot.when ? `（${slot.when}）` : ''} ${slot.minutes ?? ''} 分钟`,
+  );
+
   return {
     subject: '小助：上周的计划还没回访',
     text: [
       advice?.week_key ? `${advice.week_key} 的计划还没告诉我做得怎么样。` : '上周的计划还没告诉我做得怎么样。',
+      ...(planLines.length ? ['', '当时安排的是：', ...planLines] : []),
       '',
       `花 10 秒点一下：${url}/advice.html`,
       '',

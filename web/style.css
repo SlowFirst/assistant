@@ -755,3 +755,38 @@ body.profile-hidden .profile { display: none; }
   font-size: 12.5px;
   border-radius: 0 8px 8px 0;
 }
+/* 回访卡片里列出上周具体做了什么 */
+.checkin-plan {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.checkin-plan li { margin: 0; }
+/* 直接填体重 */
+.weighin-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.weighin-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.weighin-form input:focus { outline: none; border-color: var(--accent); }
+
+@media (max-width: 760px) {
+  .weighin-form { flex-wrap: nowrap; }
+  .weighin-form input { font-size: 14px; }
+}
