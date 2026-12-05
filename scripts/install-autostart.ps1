@@ -8,9 +8,9 @@ $ErrorActionPreference = 'Stop'
 $scriptRoot = Split-Path -Parent $PSCommandPath
 $root = Split-Path -Parent $scriptRoot
 $taskName = '小助 Daemon'
-$daemon = Join-Path $scriptRoot 'daemon.ps1'
+$watchdog = Join-Path $scriptRoot 'watchdog.ps1'
 
-if (-not (Test-Path $daemon)) { throw "找不到守护脚本: $daemon" }
+if (-not (Test-Path $watchdog)) { throw "找不到看门狗脚本: $watchdog" }
 
 if ($Remove) {
   $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
@@ -26,7 +26,7 @@ if ($Remove) {
 
 $action = New-ScheduledTaskAction `
   -Execute 'powershell.exe' `
-  -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $daemon) `
+  -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $watchdog) `
   -WorkingDirectory $root
 
 $triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
@@ -59,11 +59,11 @@ Register-ScheduledTask `
   -Trigger @($triggerLogon, $triggerRepeat) `
   -Settings $settings `
   -Principal $principal `
-  -Description '小助：登录后启动本地模型与应用；每分钟自检，任务每 5 分钟兜底一次' `
+  -Description '小助：每 5 分钟检查一次，保证守护进程与模型/应用都在运行' `
   -Force | Out-Null
 
 $task = Get-ScheduledTask -TaskName $taskName
 Write-Host ("已注册：{0}（{1}）" -f $task.TaskName, $task.State)
-Write-Host ("守护脚本：{0}" -f $daemon)
+Write-Host ("看门狗脚本：{0}" -f $watchdog)
 Write-Host "下次登录会自动启动；想立刻试就运行：Start-ScheduledTask -TaskName '$taskName'"
 Write-Host "想取消：powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1 -Remove"
