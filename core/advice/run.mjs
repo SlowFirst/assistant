@@ -13,10 +13,12 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
   const week = weekKey(now);
   // 上周做完了没有，决定这周加量 / 持平 / 减量
   const lastCheckin = previousCheckin(store, userId, week);
+  // 连续完成了几周，决定要不要进阶
+  const doneStreak = countDoneStreak(store, userId, week);
   // "换一个"时说的原因：决定避开哪个项目、要不要减量、排哪天
   const tuning = readTuning(store, userId);
 
-  const envelope = buildEnvelope(facts, { now, lastCheckin });
+  const envelope = buildEnvelope(facts, { now, lastCheckin, doneStreak });
   const skeleton = buildSlots(envelope, {
     variant,
     exclude: tuning.exclude,
@@ -43,6 +45,8 @@ export async function generateRunAdvice({ store, userId, provider, now = new Dat
     variant: (skeleton[0]?.variant ?? 0),
     // 上周回访对本周的影响（start 表示没有上周数据）
     adjust: envelope.adjust,
+    // 连续完成带来的进阶（没有就是不进阶）
+    progress: envelope.progress?.note ? envelope.progress : null,
     // "换一个"原因带来的调整：文案给用户看，证明系统听进去了
     tuning: tuning.summary || null,
     // 特殊情况单独提示：不替用户判断，只提醒先确认
@@ -122,9 +126,38 @@ function readTuning(store, userId) {
   return { exclude, lighter, when: movedDay ? '周日' : '周六', summary: parts.join('；') };
 }
 
-/** 找上一周（不是本周）那份计划的回访结果。 */
-function previousCheckin(store, userId, currentWeek) {
+/**
+ * 连续完成了几周（从最近一周往前数，遇到非 done 就停）。
+ * 同一周有多条记录时只认最新那条。
+ */
+function countDoneStreak(store, userId, currentWeek) {
   const rows = store.all(
+    `select id, week_key, checkin from advice
+      where user_id = ? and kind = 'run_week' and week_key is not null
+      order by id desc`,
+    [userId],
+  );
+
+  const latestPerWeek = new Map();
+  for (const row of rows) {
+    if (!latestPerWeek.has(row.week_key)) latestPerWeek.set(row.week_key, row);
+  }
+
+  const current = weekIndex(currentWeek);
+  const weeks = [...latestPerWeek.values()]
+    .filter((row) => weekIndex(row.week_key) < current)
+    .sort((a, b) => weekIndex(b.week_key) - weekIndex(a.week_key));
+
+  let streak = 0;
+  for (const week of weeks) {
+    if (week.checkin !== 'done') break;
+    streak += 1;
+  }
+  return streak;
+}
+
+/** 找上一周（不是本周）那份计划的回访结果。 */
+function previousCheckin(store, userId, currentWeek) {  const rows = store.all(
     `select week_key, checkin from advice
       where user_id = ? and kind = 'run_week' and week_key is not null
       order by id desc limit 8`,

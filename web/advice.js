@@ -9,6 +9,7 @@ const el = {
   history: document.getElementById('history'),
   generate: document.getElementById('generate'),
   checkin: document.getElementById('checkin'),
+  weighin: document.getElementById('weighin'),
 };
 
 let latest = null;
@@ -39,6 +40,53 @@ async function load() {
 
   const checkin = await api('/api/advice/checkin').catch(() => ({ advice: null }));
   renderCheckin(checkin.advice);
+
+  const weighIn = await api('/api/weigh-in').catch(() => null);
+  renderWeighIn(weighIn);
+}
+
+/** 每月一次：体重往哪个方向走了。只问方向，不问数字。 */
+function renderWeighIn(data) {
+  if (!el.weighin || !data || !data.due) {
+    if (el.weighin) el.weighin.hidden = true;
+    return;
+  }
+
+  el.weighin.hidden = false;
+  el.weighin.replaceChildren();
+
+  const title = document.createElement('h2');
+  title.textContent = '这个月体重有变化吗？';
+
+  const meta = document.createElement('p');
+  meta.className = 'checkin-meta';
+  meta.textContent = data.latest
+    ? `上次记录：${data.latest.label}（${data.latest.at.slice(0, 10)}）`
+    : '第一次记录，以后每月问一次。';
+
+  const buttons = document.createElement('div');
+  buttons.className = 'checkin-actions';
+
+  for (const [change, label] of [
+    ['down', '降了'],
+    ['same', '没变'],
+    ['up', '涨了'],
+    ['skip', '不想称'],
+  ]) {
+    buttons.append(
+      actionButton(label, '', async () => {
+        try {
+          await api('/api/weigh-in', { method: 'POST', body: { change } });
+          el.weighin.hidden = true;
+        } catch (error) {
+          el.empty.hidden = false;
+          el.empty.textContent = `记录失败：${error.message}`;
+        }
+      }),
+    );
+  }
+
+  el.weighin.append(title, meta, buttons);
 }
 
 /** 上周的计划做完了没有——「采纳」不等于「做到」。 */
@@ -246,6 +294,14 @@ function renderPlan(item) {
     const line = document.createElement('p');
     line.className = 'plan-adjust';
     line.textContent = `已调整：${lastAdjust.note}`;
+    el.cards.append(line);
+  }
+
+  // 连续完成带来的进阶：让"坚持"看得见
+  if (item.payload.progress?.note) {
+    const line = document.createElement('p');
+    line.className = 'plan-progress';
+    line.textContent = item.payload.progress.note;
     el.cards.append(line);
   }
 

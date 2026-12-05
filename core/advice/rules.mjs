@@ -11,7 +11,7 @@ const EVENINGS = /([一二三四五六七八九十两\d]+)\s*个?(?:晚上|次|�
 const INJURY = /膝|踝|腰|肩|颈|伤|疼|痛|不适|手术|复发/;
 const SPECIAL_STATE = /备孕|怀孕|孕期|哺乳|孕中/;
 
-export function buildEnvelope(facts, { now = new Date(), lastCheckin = null } = {}) {
+export function buildEnvelope(facts, { now = new Date(), lastCheckin = null, doneStreak = 0 } = {}) {
   const value = (domain, key) => facts.find((f) => f.domain === domain && f.key === key)?.value ?? '';
 
   const routine = value('exercise', 'routine');
@@ -24,13 +24,20 @@ export function buildEnvelope(facts, { now = new Date(), lastCheckin = null } = 
   const injuryLimited = INJURY.test(injury);
   // 备孕/孕期/哺乳：强度与时长都要更保守，且不该由我们替用户判断
   const specialState = SPECIAL_STATE.test(injury);
-  const sessions = clamp(extractSessions(freeTime) ?? (baselineKm > 0 ? 3 : 2), 1, 4);
+  let sessions = clamp(extractSessions(freeTime) ?? (baselineKm > 0 ? 3 : 2), 1, 4);
 
   // 上周做完了没有，决定这周该加量、持平还是减量
   const adjust = checkinAdjust(lastCheckin, baselineKm > 0);
   const baseCap = baselineKm > 0 ? baselineKm : 10;
   const weeklyCapKm = round1(baseCap * adjust.factor);
-  const minutesPerSession = clamp(Math.round((weeklyCapKm / sessions) * 7), 15, 60);
+  let minutesPerSession = clamp(Math.round((weeklyCapKm / sessions) * 7), 15, 60);
+
+  // 连续完成才进阶：先把时长加满，加不动了再增加次数
+  const capMinutes = specialState ? 30 : injuryLimited ? 45 : 60;
+  const progress = advance({ doneStreak, minutesPerSession, capMinutes, sessions });
+
+  if (progress.kind === 'minutes') minutesPerSession = progress.minutes;
+  if (progress.kind === 'sessions') sessions = progress.sessions;
 
   return {
     baselineKm,
@@ -41,13 +48,44 @@ export function buildEnvelope(facts, { now = new Date(), lastCheckin = null } = 
     injuryNote: injury,
     specialState,
     lastCheckin,
+    doneStreak,
     adjust,
+    progress,
     goal,
     rationale: specialState
       ? '有备孕/孕期相关的限制，本周按最保守的强度排，具体强度请先和医生确认。'
-      : `${baselineKm > 0 ? `你目前每周约 ${baselineKm} 公里。` : '你还没有稳定的跑量记录。'}${adjust.note}本周上限 ${weeklyCapKm} 公里。`,
+      : `${baselineKm > 0 ? `你目前每周约 ${baselineKm} 公里。` : '你还没有稳定的跑量记录。'}${adjust.note}${progress.note}本周上限 ${weeklyCapKm} 公里。`,
     computedAt: now.toISOString(),
   };
+}
+
+/**
+ * 连续完成 2 周及以上才进阶；否则维持原样（退阶交给 checkinAdjust）。
+ * 时长没到上限就加时长，到了就加次数——散步这种被限制强度的项目，
+ * 唯一能进阶的维度是"多去几次"。
+ */
+export function advance({ doneStreak = 0, minutesPerSession, capMinutes, sessions }) {
+  if (doneStreak < 2) return { kind: 'none', note: '' };
+
+  if (minutesPerSession < capMinutes) {
+    const minutes = Math.min(capMinutes, minutesPerSession + 5);
+    return {
+      kind: 'minutes',
+      minutes,
+      note: `连续 ${doneStreak} 周都完成了，这次加到 ${minutes} 分钟。`,
+    };
+  }
+
+  if (sessions < 4) {
+    const next = sessions + 1;
+    return {
+      kind: 'sessions',
+      sessions: next,
+      note: `连续 ${doneStreak} 周都完成了，时长已经到上限，这周加到 ${next} 次。`,
+    };
+  }
+
+  return { kind: 'none', note: `连续 ${doneStreak} 周都完成了，保持这个量。` };
 }
 
 /**

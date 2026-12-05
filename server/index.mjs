@@ -14,6 +14,7 @@ import { createLlmExtractor } from '../core/extract.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
 import { generateMealAdvice } from '../core/advice/meal.mjs';
 import { buildWeeklyReview } from '../core/advice/review.mjs';
+import { recordWeighIn, latestWeighIn, listWeighIns, weighInDue } from '../core/goal.mjs';
 import { applyAdjustment } from '../core/advice/adjust.mjs';
 import {
   listAdvice,
@@ -251,6 +252,21 @@ async function handleApi(req, res, { store, provider, extractor, adviceProvider,
 
   if (req.method === 'GET' && pathname === '/api/review') {
     return sendJson(res, 200, { review: buildWeeklyReview(store, user.id) });
+  }
+
+  // 目标追踪：每月问一次体重方向
+  if (req.method === 'GET' && pathname === '/api/weigh-in') {
+    return sendJson(res, 200, {
+      due: weighInDue(store, user.id),
+      latest: latestWeighIn(store, user.id),
+      history: listWeighIns(store, user.id, 6),
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/weigh-in') {
+    const body = await readJson(req);
+    const latest = recordWeighIn(store, user.id, body.change);
+    return sendJson(res, 201, { latest, due: weighInDue(store, user.id) });
   }
 
   const checkinMatch = pathname.match(/^\/api\/advice\/(\d+)\/checkin$/);

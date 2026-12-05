@@ -9,11 +9,12 @@ import { startServer } from '../server/index.mjs';
 import { createMockProvider } from '../core/llm/mock.mjs';
 import { openStore } from '../db/index.mjs';
 import { hashToken } from '../core/auth.mjs';
-import { buildEnvelope, buildSlots, validateSlots } from '../core/advice/rules.mjs';
+import { buildEnvelope, buildSlots, validateSlots, advance } from '../core/advice/rules.mjs';
 import { generateRunAdvice } from '../core/advice/run.mjs';
 import { toCsv } from '../core/advice/store.mjs';
 import { buildWeeklyReview } from '../core/advice/review.mjs';
 import { applyAdjustment } from '../core/advice/adjust.mjs';
+import { recordWeighIn, latestWeighIn, weighInDue, weighInVerdict } from '../core/goal.mjs';
 import { wasSent } from '../core/notify/index.mjs';
 import { dueAt, isDue, nextRunAt, parseSchedule } from '../core/advice/schedule.mjs';
 import { buildMealEnvelope, pickMeals, isSafe, parseBudget, validateMealSlots } from '../core/advice/meal-rules.mjs';
@@ -255,6 +256,8 @@ async function main() {
   await testAdviceTuning();
   await testWeeklyReview();
   testAdjustment();
+  await testProgression();
+  await testWeighIn();
 
   console.log(`\n全部通过（${passed} 项检查）`);
 }
@@ -439,6 +442,88 @@ async function testChatConcurrency() {
     fs.rmSync(db, { force: true });
     fs.rmSync(`${db}.tmp`, { force: true });
   }
+}
+
+/** 目标追踪：每月问一次方向，30 天内不重复问，非法值拒绝。 */
+async function testWeighIn() {
+  const db = path.join(HERE, '..', 'data', `smoke-weigh-${Date.now()}.db`);
+  const store = await openStore(db);
+  store.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  store.save();
+
+  assert.equal(weighInDue(store, 1), true, '第一次应当要问');
+  assert.equal(latestWeighIn(store, 1), null);
+
+  const first = recordWeighIn(store, 1, 'down');
+  assert.equal(first.change, 'down');
+  assert.equal(first.label, '降了');
+  assert.equal(weighInDue(store, 1), false, '刚记录过就不该再问');
+
+  // 31 天后再问
+  const later = new Date(Date.now() + 31 * 86400000);
+  assert.equal(weighInDue(store, 1, later), true, '超过 30 天应当再问');
+
+  assert.throws(() => recordWeighIn(store, 1, 'maybe'), /未知的变化/);
+
+  // 结合执行情况给判断
+  assert.match(weighInVerdict(store, 1, { checkin: 'done', weeks: 3 }).text, /保持/);
+  store.run("insert into weigh_ins(user_id, change, created_at) values (1, 'up', ?)", [new Date().toISOString()]);
+  store.save();
+  assert.match(weighInVerdict(store, 1, { checkin: 'done', weeks: 1 }).text, /先别急着加运动量/);
+
+  store.close();
+  fs.rmSync(db, { force: true });
+  fs.rmSync(`${db}.tmp`, { force: true });
+
+  step('目标追踪：每月一问 / 30 天去重 / 结合执行给判断');
+}
+
+/** 连续完成两周之后，下一周应当真的加量（而不是原地复读）。 */
+async function testProgression() {
+  const db = path.join(HERE, '..', 'data', `smoke-progress-${Date.now()}.db`);
+  const store = await openStore(db);
+
+  store.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  store.run(
+    `insert into profile_facts(user_id, domain, key, value, confidence, source, status, valid_from, updated_at)
+     values (1, 'exercise', 'routine', '每周跑 3 次，每次 5 公里', 1, 'manual', 'active', ?, ?)`,
+    [new Date().toISOString(), new Date().toISOString()],
+  );
+
+  const now = new Date();
+  const weekOf = (offset) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - offset * 7);
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+    const week = Math.ceil(((t - yearStart) / 86400000 + 1) / 7);
+    return `${t.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  };
+
+  for (const offset of [1, 2]) {
+    store.run(
+      `insert into advice(user_id, kind, week_key, generated_at, payload, status, checkin)
+       values (1, 'run_week', ?, ?, '{"slots":[]}', 'accepted', 'done')`,
+      [weekOf(offset), new Date().toISOString()],
+    );
+  }
+  store.save();
+
+  const advice = await generateRunAdvice({ store, userId: 1, provider: null });
+  assert.ok(advice.progress, '连续两周完成后应当给出进阶说明');
+  assert.match(advice.progress.note, /连续 2 周/);
+  assert.ok(
+    advice.slots[0].minutes > 39 || advice.envelope.sessions > 3,
+    '进阶必须体现在时长或次数上，不能只是文案',
+  );
+
+  store.close();
+  fs.rmSync(db, { force: true });
+  fs.rmSync(`${db}.tmp`, { force: true });
+
+  step('连续进阶：两周完成 → 下周真的加量');
 }
 
 /** 周中调整：没空换天、不舒服减量，都不重新生成。 */
@@ -704,7 +789,30 @@ function testAdviceRules() {
   assert.match(down.rationale, /没做成/, '理由里要说明为什么减');
   assert.match(buildSlots(down)[0].title, /轻松版/, '减量时标题要标明轻松版');
 
-  step('建议规则：跑量上限 / 伤病降级 / 数字不可篡改 / 变体 / 回访调量');
+  // 连续完成才进阶：时长没到顶先加时长，到顶了加次数
+  const noStreak = advance({ doneStreak: 1, minutesPerSession: 30, capMinutes: 60, sessions: 2 });
+  assert.equal(noStreak.kind, 'none', '只完成一周不该进阶');
+
+  const addMinutes = advance({ doneStreak: 2, minutesPerSession: 30, capMinutes: 60, sessions: 2 });
+  assert.equal(addMinutes.kind, 'minutes');
+  assert.equal(addMinutes.minutes, 35);
+
+  // 备孕场景：时长被压在 30 分钟，加不动，只能加次数
+  const addSessions = advance({ doneStreak: 3, minutesPerSession: 30, capMinutes: 30, sessions: 2 });
+  assert.equal(addSessions.kind, 'sessions');
+  assert.equal(addSessions.sessions, 3);
+
+  const maxed = advance({ doneStreak: 4, minutesPerSession: 30, capMinutes: 30, sessions: 4 });
+  assert.equal(maxed.kind, 'none', '次数也到顶时就保持');
+
+  const progressed = buildEnvelope(
+    [...facts, { domain: 'health', key: 'injury_or_limit', value: '正在备孕' }],
+    { doneStreak: 2 },
+  );
+  assert.equal(progressed.sessions, 3, '连续完成 + 时长封顶 → 加一次');
+  assert.match(progressed.progress.note, /连续 2 周/, '理由要说清为什么加');
+
+  step('建议规则：跑量上限 / 伤病降级 / 数字不可篡改 / 变体 / 回访调量 / 连续进阶');
 }
 
 /** 定时策略：触发日、是否到点、下一次。 */

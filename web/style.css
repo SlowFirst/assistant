@@ -745,3 +745,13 @@ body.profile-hidden .profile { display: none; }
   font-size: 12.5px;
   border-radius: 0 8px 8px 0;
 }
+/* 连续完成带来的进阶：正向反馈，用绿色区分于"调整" */
+.plan-progress {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid #3f9f63;
+  background: #16241c;
+  color: #a9d8b8;
+  font-size: 12.5px;
+  border-radius: 0 8px 8px 0;
+}
