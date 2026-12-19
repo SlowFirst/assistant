@@ -33,7 +33,13 @@ npm run demo
 
 接真实模型、局域网访问、邮件提醒等配置见下方「接真实模型」与「登录与访问令牌」。
 
-<!-- 截图：发布前补充聊天页、档案面板、计划页三张，放在 docs/assets/ -->
+## 界面
+
+![演示：聊天 → 档案 → 本周计划](docs/assets/demo.gif)
+
+| 聊天与档案 | 本周计划 |
+|---|---|
+| ![聊天页](docs/assets/screenshot-chat.png) | ![本周计划](docs/assets/screenshot-advice.png) |
 
 ## 为什么不是另一个聊天套壳
 

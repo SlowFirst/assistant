@@ -14,13 +14,13 @@
 
 | 项目 | 现状 | 影响 |
 |---|---|---|
-| 默认分支 | `main` 只有一句 `# assistant`（`819d789 Initial commit`） | 访客打开可能看到空仓库 |
-| 开发分支 | `develop` 领先 `main` 31 个提交 | 所有功能都在，但不在默认分支 |
-| 公开状态 | `https://github.com/SlowFirst/assistant` 返回 404 | 仍是私有仓库，外部不可见 |
-| LICENSE | 无 | 他人不能合法复用 |
-| Release | 无 | 没有可下载版本 |
-| CI | 无 | 无法证明 smoke 在干净环境可过 |
-| 界面素材 | 无截图、无 GIF | 无法在渠道里展示 |
+| 默认分支 | `main` | 访客能看到完整代码 |
+| 开发分支 | `develop` 与 `main` 同步在 `4ce49d7` | 无 |
+| 公开状态 | 已公开，未登录可访问 | 可被搜索与分享 |
+| LICENSE | AGPL-3.0-only | 可合法复用，禁止闭源 SaaS |
+| Release | `v0.1.0` 指向 `4ce49d7` | 源码包不含旧个人路径 |
+| CI | GitHub Actions `smoke` 通过 | 干净环境可复现 |
+| 界面素材 | `docs/assets/` 下 3 张截图 + 演示 GIF | 可直接用于渠道 |
 | 统计 | 前端无任何统计脚本 | 符合隐私卖点，必须保持 |
 
 ### 0.2 产品当前能讲什么
@@ -59,13 +59,13 @@
 ### 1.0 仓库结构（最高优先级）
 
 - [x] 处理 `main` 空壳：已把 `develop` 快进合并到 `main` 并推送（`1b4e14b`）
-- [ ] 确认 GitHub 默认分支与发布分支一致（本地无法读取，需网页确认）
-- [ ] 仓库设置：
-  - [ ] About 描述改为对外一句话，不写内部代号
-  - [ ] 设置 topics：`local-first`、`privacy`、`llm`、`personal-assistant`、`qwen`、`sqlite`、`self-hosted`
-  - [ ] 上传 social preview（1280×640，界面截图 + 一句话）
-- [ ] 确认公开范围：转 public 前完成 1.2 清理（清理已完成）
-- [ ] 公开后再验证一次匿名访问：无痕窗口打开仓库应能看到 README 与代码
+- [x] 确认 GitHub 默认分支与发布分支一致（`main`）
+- [x] 仓库设置：
+  - [x] About 描述改为对外一句话，不写内部代号
+  - [x] 设置 topics：`local-first`、`privacy`、`llm`、`personal-assistant`、`qwen`、`sqlite`、`self-hosted`
+  - [x] 上传 social preview（`docs/assets/social-preview.png`）
+- [x] 确认公开范围：转 public 前完成 1.2 清理（清理已完成）
+- [x] 公开后再验证一次匿名访问：未登录可看到 README 与代码
 
 ### 1.1 法务与元数据
 
@@ -87,7 +87,7 @@
 ### 1.3 仓库门面
 
 - [x] README 首屏结构改为：定位 → 是什么/不是什么 → 两条命令 → 架构 → 限制
-  - [ ] 界面截图与 30 秒 GIF（截图需人工录制，代码内已留 `docs/assets/` 占位注释）
+  - [x] 界面截图与演示 GIF（`docs/assets/screenshot-*.png`、`demo.gif`，3 帧 5.4 秒）
 - [x] 增加「功能边界 / 非目标」小节
 - [x] 增加「当前限制」小节（单账号、Windows 优先、1GB 模型、抽取召回）
 - [x] 增加英文摘要 `README.en.md`
@@ -110,11 +110,11 @@
 
 ### 1.5 发布物
 
-- [ ] 打 tag：`v0.1.0`（合并到发布分支后再打）
+- [x] 打 tag：`v0.1.0`（指向 `4ce49d7`）
 - [x] Release Notes 草稿：`docs/RELEASE-NOTES-v0.1.0.md`
-- [ ] 可选：附 `assistant-v0.1.0-win.zip`（不含模型与数据）
+- [x] 可选：本次未附 zip（GitHub 自动提供 Source code 压缩包）
 - [x] 开启 GitHub Issues 模板：`.github/ISSUE_TEMPLATE/`（跑不起来 / 建议不对）
-- [ ] 开启 Discussions，用于使用场景交流（需 GitHub 网页操作）
+- [x] 开启 Discussions，用于使用场景交流
 
 ---
 
@@ -290,10 +290,10 @@
 ### P0：仓库可公开（阻塞项）
 
 - [x] 合并 `develop` 到 `main` 并推送
-- [ ] 确认默认分支、About、topics、social preview
+- [x] 确认默认分支、About、topics、social preview
 - [x] 加 LICENSE（AGPL-3.0-only）
 - [x] 清理个人路径与历史密钥
-- [ ] 转 public，并用无痕窗口验证匿名可见
+- [x] 转 public，并验证匿名可见
 - 验收：陌生人打开仓库能看到完整 README 与代码，且无个人信息。
 
 ### P1：可跑通（阻塞项）
@@ -306,20 +306,22 @@
 
 ### P2：门面
 
-- [ ] 截图 3 张：聊天、档案证据、计划卡片
-- [ ] 30 秒 GIF
+- [x] 截图 3 张：聊天、档案证据、计划卡片
+- [x] 演示 GIF（3 帧）
 - [x] README 首屏重写（定位、截图位、命令、边界、限制）
 - [x] 英文摘要
 - 验收：不看其他材料，只看 README 能说出「它是什么、不是什么、怎么跑」。
 
 ### P3：发布物
 
-- [ ] tag `v0.1.0` + Release Notes（Notes 已写好，tag 待打）
+- [x] tag `v0.1.0` + Release Notes
 - [x] Issue 模板（跑不起来 / 建议不对）
-- [ ] Discussions 开启
+- [x] Discussions 开启
 - 验收：Release 页能独立完成下载与启动。
 
 ### P4：首发
+
+草稿已备好：`docs/marketing/v2ex.md`、`jike.md`、`reddit.md`。
 
 - [ ] V2EX
 - [ ] 即刻
@@ -364,7 +366,14 @@
 | 2026-12-19 | 添加 `.github/workflows/smoke.yml`、Issue 模板、Release Notes 草稿 | 完成（Actions 首次运行待网页确认） |
 | 2026-12-19 | `node scripts\smoke.mjs` | 33 项全部通过 |
 | 2026-12-19 | `develop` 快进合并到 `main` 并推送 | `1b4e14b` |
-| 2026-12-19 | 仍待人工/网页操作 | 转 public、About、topics、social preview、Discussions、截图/GIF、渠道发帖 |
+| 2026-12-19 | 仓库转 public，补 About 描述、7 个 topics、social preview | 匿名可访问，API 返回 7 个 topics |
+| 2026-12-19 | 清理 `192.168.100.2` 与 `C:\Users\zcf` 残留并推送 | `4ce49d7`；公开文件复检无命中 |
+| 2026-12-19 | Issue 模板、Discussions 开启 | 已登录确认模板可选，欢迎帖已发 |
+| 2026-12-19 | Release `v0.1.0` 重做到 `main` | tag 指向 `4ce49d7`，源码包不再含旧地址 |
+| 2026-12-19 | GitHub Actions `smoke` | `main` / `develop` 共 6 次运行全部 success |
+| 2026-12-19 | 生成 3 张截图与演示 GIF，README 加入界面展示 | `docs/assets/` |
+| 2026-12-19 | 准备 V2EX / 即刻 / Reddit 首发草稿 | `docs/marketing/` |
+| 待办 | 发布渠道帖子、收集首周数据 | P4 / P5 |
 
 ---
 
@@ -465,15 +474,15 @@
 
 ### 10.8 公开后自检
 
-- [ ] 无痕窗口能看到 README、LICENSE、`.github/`、`core/`、`web/`
-- [ ] README 顶部 license / node 徽章正常显示
-- [ ] About 描述与 topics 已生效
-- [ ] Issues 模板可选
-- [ ] Discussions 可发帖
-- [ ] Release 页面可下载，启动说明完整
-- [ ] Actions 的 `smoke` 通过
-- [ ] 仓库里搜索不到 `C:\Users\`、`192.168.`、真实邮箱、令牌
-- [ ] 个人主页把该仓库 **Pin** 到第一位（可选）
+- [x] 无痕窗口能看到 README、LICENSE、`.github/`、`core/`、`web/`
+- [x] README 顶部 license / node 徽章正常显示
+- [x] About 描述与 topics 已生效
+- [x] Issues 模板可选（已登录确认）
+- [x] Discussions 可发帖
+- [x] Release 页面可下载，启动说明完整
+- [x] Actions 的 `smoke` 通过
+- [x] 仓库里搜索不到 `C:\Users\`、`192.168.`、真实邮箱、令牌
+- [ ] 可选：个人主页把该仓库 Pin 到第一位
 
 ### 10.9 常见问题
 
@@ -494,3 +503,4 @@
 | 2026-12-19 | 初稿：发布清单、首周渠道、验证指标 |
 | 2026-12-19 | 补充现状诊断、人群优先级、首月路线、内容选题、执行看板、与产品开发的关系 |
 | 2026-12-19 | 执行发布准备：许可证、演示模式、CI、Issue 模板、README 门面；记录执行结果 |
+| 2026-12-19 | 完成公开与自检：topics、social preview、Release 重做、截图/GIF、渠道草稿 |
