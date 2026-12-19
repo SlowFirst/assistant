@@ -368,6 +368,125 @@
 
 ---
 
+## 10. GitHub 网页操作指引
+
+> 以下步骤需要仓库管理员权限。按顺序做，每一步都给出验收点。
+
+### 10.1 确认默认分支
+
+1. 打开 `https://github.com/SlowFirst/assistant`。
+2. 点 **Settings → General → Default branch**。
+3. 若不是 `main`，点铅笔图标改成 `main`，确认 **Update**。
+4. 回到仓库首页，确认文件列表里能看到 `core/`、`server/`、`web/`。
+
+验收：首页显示的是完整代码，而不是只有一行 README。
+
+### 10.2 转公开
+
+1. **Settings → General → 页面最下方 Danger Zone → Change repository visibility**。
+2. 选 **Change to public**，按提示输入仓库名 `SlowFirst/assistant` 确认。
+3. 立刻用无痕窗口打开仓库，确认未登录也能看到 README 与代码。
+
+验收：无痕窗口能访问；地址栏没有登录跳转。
+
+> 不可逆提醒：公开后代码会被搜索引擎和第三方镜像抓取。确认 1.2 清理已完成再操作。
+
+### 10.3 填 About 与 Topics
+
+1. 仓库首页右侧 **About** 旁的齿轮图标。
+2. Description 填：
+   ```
+   本地优先的个人生活计划助手：聊天了解你，代码守住硬约束，模型只写措辞。数据不出本机。
+   ```
+3. Website 可留空（没有官网时不要填 GitHub 自身）。
+4. Topics 逐个添加：
+   ```
+   local-first
+   privacy
+   llm
+   personal-assistant
+   qwen
+   sqlite
+   self-hosted
+   ```
+5. 勾选 **Releases**、**Packages** 不需要；保存。
+
+验收：仓库标题下方出现描述和 topics，搜索这些 topic 能找到仓库。
+
+### 10.4 上传 social preview
+
+1. **Settings → General → Social preview → Edit**。
+2. 直接上传 `docs/assets/social-preview.png`（已生成，1280×640，约 170KB）。
+3. 需要改文案时，编辑 `docs/assets/social-preview.html`，用 Edge 重新渲染：
+   ```powershell
+   & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless=new --disable-gpu --hide-scrollbars --window-size=1280,640 --screenshot="docs\assets\social-preview.png" "file:///E:/assistant/docs/assets/social-preview.html"
+   ```
+4. 没有界面截图前，这张卡片就是仓库的对外预览图；有截图后可替换。
+
+验收：把仓库链接粘贴到聊天窗口，预览卡片显示的是自定义图，而不是默认头像。
+
+### 10.5 开启 Issues 与 Discussions
+
+1. **Settings → General → Features**。
+2. 勾选 **Issues**（模板已在 `.github/ISSUE_TEMPLATE/`，无需再建）。
+3. 勾选 **Discussions**，点 **Set up discussions**。
+4. 建议分类：
+   - General：使用交流
+   - Ideas：功能建议
+   - Q&A：跑不起来 / 配置问题
+   - Show and tell：使用场景
+5. 回到仓库 **Issues → New issue**，确认能看到「跑不起来」「建议不对」两个模板。
+
+验收：新 issue 页面出现模板选择；Discussions 页面能发帖。
+
+### 10.6 创建 v0.1.0 Release（绕过 tag 推送失败）
+
+本地 `v0.1.0` tag 推送被网络重置，可直接在网页创建同名 tag：
+
+1. 仓库首页右侧 **Releases → Draft a new release**。
+2. **Choose a tag** 输入 `v0.1.0`，点 **Create new tag: v0.1.0 on publish**。
+3. Target 选 **main**。
+4. Release title 填 `v0.1.0`。
+5. 描述直接复制 `docs/RELEASE-NOTES-v0.1.0.md` 的内容。
+6. 可选：上传 `assistant-v0.1.0-win.zip`（不要包含 `data/`、`.env`、模型文件）。
+7. 点 **Publish release**。
+8. 发布后回到本地执行 `git fetch --tags`，确认远端 tag 已存在。
+
+验收：Release 页面能独立完成「下载 → 解压 → `npm install` → `npm run demo`」。
+
+### 10.7 检查 Actions
+
+1. 打开 **Actions** 标签页。
+2. 确认 `smoke` 工作流在 `main` 上有一次运行记录。
+3. 若失败，点进去看是 `npm ci` 还是 `npm run smoke` 失败，把日志贴回来。
+4. 若是首次运行提示需要启用 Actions，点 **I understand my workflows, go ahead and enable them**。
+
+验收：`smoke` 显示绿色对勾。
+
+### 10.8 公开后自检
+
+- [ ] 无痕窗口能看到 README、LICENSE、`.github/`、`core/`、`web/`
+- [ ] README 顶部 license / node 徽章正常显示
+- [ ] About 描述与 topics 已生效
+- [ ] Issues 模板可选
+- [ ] Discussions 可发帖
+- [ ] Release 页面可下载，启动说明完整
+- [ ] Actions 的 `smoke` 通过
+- [ ] 仓库里搜索不到 `C:\Users\`、`192.168.`、真实邮箱、令牌
+- [ ] 个人主页把该仓库 **Pin** 到第一位（可选）
+
+### 10.9 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 转 public 后仍 404 | 等 1–2 分钟；确认不是浏览器缓存；确认仓库名大小写 |
+| Actions 不运行 | Settings → Actions → General → 允许所有 actions；确认工作流在默认分支 |
+| Release 选不到 tag | 用「Create new tag on publish」，目标分支选 `main` |
+| Discussions 入口没有 | Settings → Features 里勾选后刷新页面 |
+| social preview 不更新 | 平台有缓存，等几分钟或换无痕窗口 |
+
+---
+
 ## 变更记录
 
 | 日期 | 变更 |

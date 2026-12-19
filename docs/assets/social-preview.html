@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>小助 · social preview</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+      body {
+        font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+        color: #e8f0ea;
+        background:
+          radial-gradient(900px 520px at 8% 10%, #173a2f 0%, transparent 60%),
+          radial-gradient(700px 480px at 95% 90%, #1d2f46 0%, transparent 55%),
+          #0b1210;
+        position: relative;
+      }
+      .grid {
+        position: absolute; inset: 0;
+        background-image:
+          linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+        background-size: 48px 48px;
+        mask-image: linear-gradient(90deg, #000 0%, #000 55%, transparent 100%);
+      }
+      .left {
+        position: absolute; left: 76px; top: 92px; width: 620px;
+      }
+      .eyebrow {
+        font-size: 15px; letter-spacing: 4px; color: #7fd0a5;
+        font-weight: 700; margin-bottom: 26px;
+      }
+      h1 {
+        margin: 0; font-size: 74px; line-height: 1.12; letter-spacing: -2px;
+      }
+      h1 .small {
+        display: block; font-size: 40px; letter-spacing: 0; color: #cfe3d6;
+        margin-top: 8px; font-weight: 600;
+      }
+      .sub {
+        margin: 26px 0 0; font-size: 23px; line-height: 1.6; color: #9fb8aa;
+      }
+      .chips { margin-top: 34px; display: flex; gap: 12px; flex-wrap: wrap; }
+      .chip {
+        border: 1px solid rgba(127, 208, 165, .35);
+        background: rgba(127, 208, 165, .08);
+        color: #bfe8d1; border-radius: 999px;
+        padding: 9px 16px; font-size: 16px; font-weight: 600;
+      }
+      .foot {
+        position: absolute; left: 76px; bottom: 58px;
+        font-size: 16px; color: #6f8a7c; letter-spacing: .4px;
+      }
+      .foot b { color: #9fc9b2; font-weight: 600; }
+      .right { position: absolute; right: 64px; top: 72px; width: 456px; }
+      .card {
+        background: rgba(18, 28, 24, .86);
+        border: 1px solid rgba(127, 208, 165, .18);
+        border-radius: 18px;
+        padding: 22px 24px;
+        box-shadow: 0 24px 60px rgba(0,0,0,.35);
+        backdrop-filter: blur(6px);
+      }
+      .card + .card { margin-top: 18px; }
+      .card h2 {
+        margin: 0 0 14px; font-size: 17px; color: #dbece2; font-weight: 700;
+        display: flex; align-items: center; gap: 8px;
+      }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: #5ecb92; }
+      .fact { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.05); font-size: 16px; }
+      .fact:first-of-type { border-top: 0; }
+      .fact span:first-child { color: #86a293; }
+      .fact span:last-child { color: #e4f1e9; font-weight: 600; }
+      .row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.05); font-size: 16px; }
+      .row:first-of-type { border-top: 0; }
+      .row .day { color: #7fd0a5; width: 52px; font-weight: 700; }
+      .row .what { flex: 1; color: #dcebe3; }
+      .row .len { color: #86a293; }
+      .note { margin-top: 14px; font-size: 13px; color: #6f8a7c; }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+
+    <div class="left">
+      <div class="eyebrow">LOCAL-FIRST · OPEN SOURCE</div>
+      <h1>小助<span class="small">生活计划助手</span></h1>
+      <p class="sub">聊天了解你，代码守住硬约束，模型只写措辞。<br />数据不出本机。</p>
+      <div class="chips">
+        <span class="chip">本地模型 + SQLite</span>
+        <span class="chip">硬约束零违反</span>
+        <span class="chip">单文件数据</span>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="card">
+        <h2><span class="dot"></span>我了解到的你</h2>
+        <div class="fact"><span>作息</span><span>1 点睡 · 8 点起</span></div>
+        <div class="fact"><span>伤病</span><span>右膝旧伤</span></div>
+        <div class="fact"><span>运动</span><span>每周可跑 3 次</span></div>
+        <div class="fact"><span>忌口</span><span>花生过敏</span></div>
+      </div>
+
+      <div class="card">
+        <h2><span class="dot"></span>本周计划 · 规则层计算</h2>
+        <div class="row"><span class="day">周二</span><span class="what">慢跑 + 拉伸</span><span class="len">30 分钟</span></div>
+        <div class="row"><span class="day">周四</span><span class="what">低冲击替代</span><span class="len">25 分钟</span></div>
+        <div class="row"><span class="day">周六</span><span class="what">轻松跑</span><span class="len">40 分钟</span></div>
+        <div class="note">膝盖不适 → 自动降级，模型不能改数字</div>
+      </div>
+    </div>
+
+    <div class="foot"><b>github.com/SlowFirst/assistant</b> · AGPL-3.0</div>
+  </body>
+</html>
