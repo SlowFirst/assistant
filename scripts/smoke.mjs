@@ -629,9 +629,9 @@ async function testEmailNotify() {
   assert.match(describeNotify(empty), /不完整/);
 
   // 模板：只写"有事发生"，不带健康信息
-  const adviceMsg = adviceMessage({ slots: [{}, {}, {}] }, 'http://192.168.100.2:8787');
+  const adviceMsg = adviceMessage({ slots: [{}, {}, {}] }, 'http://192.168.1.10:8787');
   assert.match(adviceMsg.subject, /计划/);
-  assert.match(adviceMsg.text, /192\.168\.100\.2:8787\/advice\.html/);
+  assert.match(adviceMsg.text, /192\.168\.1\.10:8787\/advice\.html/);
   assert.ok(!/备孕|膝|过敏/.test(adviceMsg.text), '通知里不该出现健康信息');
 
   const checkinMsg = checkinMessage({ week_key: '2026-W43' }, 'http://h');

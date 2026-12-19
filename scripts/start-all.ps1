@@ -16,10 +16,10 @@ $logDir = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 if (-not $LlamaBin) {
-  if ($env:LLAMA_BIN) { $LlamaBin = $env:LLAMA_BIN } else { $LlamaBin = 'C:\Users\zcf\Downloads\llama\bin\llama-server.exe' }
+  if ($env:LLAMA_BIN) { $LlamaBin = $env:LLAMA_BIN } else { $LlamaBin = "$env:USERPROFILE\Downloads\llama\bin\llama-server.exe" }
 }
 if (-not $ModelDir) {
-  if ($env:MODEL_DIR) { $ModelDir = $env:MODEL_DIR } else { $ModelDir = 'C:\Users\zcf\models' }
+  if ($env:MODEL_DIR) { $ModelDir = $env:MODEL_DIR } else { $ModelDir = "$env:USERPROFILE\models" }
 }
 if ($Threads -le 0) {
   if ($env:LLAMA_THREADS) { $Threads = [int]$env:LLAMA_THREADS } else { $Threads = 8 }

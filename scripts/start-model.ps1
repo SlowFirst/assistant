@@ -1,10 +1,10 @@
-# 启动本地模型服务（llama.cpp），供 ASSISTANT_LLM=openai 使用。
+﻿# 启动本地模型服务（llama.cpp），供 ASSISTANT_LLM=openai 使用。
 # 环境变量可覆盖：LLAMA_BIN、LLAMA_MODEL、LLAMA_PORT
 param(
-  [string]$Bin   = $env:LLAMA_BIN   ?? 'C:\Users\zcf\Downloads\llama\bin\llama-server.exe',
-  [string]$Model = $env:LLAMA_MODEL ?? 'C:\Users\zcf\models\qwen2.5-1.5b-instruct-q4_k_m.gguf',
-  [int]$Port     = [int]($env:LLAMA_PORT ?? 11435),
-  [int]$Threads  = [int]($env:LLAMA_THREADS ?? 8)
+  [string]$Bin   = $(if ($env:LLAMA_BIN) { $env:LLAMA_BIN } else { "$env:USERPROFILE\Downloads\llama\bin\llama-server.exe" }),
+  [string]$Model = $(if ($env:LLAMA_MODEL) { $env:LLAMA_MODEL } else { "$env:USERPROFILE\models\qwen2.5-1.5b-instruct-q4_k_m.gguf" }),
+  [int]$Port     = $(if ($env:LLAMA_PORT) { [int]$env:LLAMA_PORT } else { 11435 }),
+  [int]$Threads  = $(if ($env:LLAMA_THREADS) { [int]$env:LLAMA_THREADS } else { 8 })
 )
 
 if (-not (Test-Path $Bin))   { throw "找不到 llama-server：$Bin" }
