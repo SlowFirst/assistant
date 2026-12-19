@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用场景与讨论
+    url: https://github.com/SlowFirst/assistant/discussions
+    about: 不确定是不是 bug，或想聊使用场景，请到这里。

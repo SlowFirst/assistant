@@ -1,0 +1,43 @@
+name: 建议不对
+description: 计划内容不合理、违反硬约束或数字不对时用这个模板
+title: "[建议] "
+labels: ["advice"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本项目不做诊断、不承诺疗效。涉及身体不适请先咨询医生。
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望的结果
+      placeholder: 例如：膝盖有伤时不应该安排跑步
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际给出的结果
+      description: 请贴卡片内容或截图
+    validations:
+      required: true
+  - type: dropdown
+    id: hard
+    attributes:
+      label: 是否涉及硬约束
+      options:
+        - 过敏 / 忌口
+        - 伤病 / 身体限制
+        - 预算
+        - 可用时间
+        - 备孕 / 孕期 / 哺乳
+        - 不涉及
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: 相关档案
+      description: 只贴与本次建议有关的字段，不要贴完整健康档案
+    validations:
+      required: false

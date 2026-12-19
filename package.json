@@ -3,13 +3,30 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "本地优先的个人助手：先了解你，再给建议",
+  "description": "本地优先的个人生活计划助手：先了解你，再给建议",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SlowFirst/assistant.git"
+  },
+  "homepage": "https://github.com/SlowFirst/assistant",
+  "bugs": {
+    "url": "https://github.com/SlowFirst/assistant/issues"
+  },
+  "keywords": [
+    "local-first",
+    "privacy",
+    "llm",
+    "personal-assistant",
+    "sqlite"
+  ],
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "start": "node server/index.mjs",
     "dev": "node --watch server/index.mjs",
+    "demo": "node scripts/demo.mjs",
     "doctor": "node scripts/doctor.mjs",
     "smoke": "node scripts/smoke.mjs",
     "eval:extract": "node scripts/extract-eval.mjs",

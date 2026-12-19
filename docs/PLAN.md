@@ -252,7 +252,7 @@ assistant/
 
 ## 10. 关于你给的 FightDevSkill
 
-`E:\FightDevSkill` 是 `E:\Nexus2` 的游戏战斗技能开发流程（CSV schema、Action/State 设计、codegen、testfight），与个人助手软件**没有直接关系**，不建议整包复制进本仓库——它依赖 `Nexus2` 的目录、CSV 与脚本。
+那是一套游戏战斗技能开发流程（CSV schema、Action/State 设计、codegen、testfight），与个人助手软件**没有直接关系**，不建议整包复制进本仓库——它依赖原项目的目录、CSV 与脚本。
 
 可以借鉴的只有一点：它的 **wiki 目录 + `_index.md` + 检索脚本**结构，正好对应本方案的 `kb/` 知识层。真要复用，只取 `wiki-search.mjs` 的"关键词检索兜底"思路（rg → git grep → 文件扫描），向量检索仍需自己实现。
 

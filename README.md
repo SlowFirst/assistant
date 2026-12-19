@@ -1,8 +1,63 @@
-# 小助 · 个人助手
+# 小助 · 生活计划助手
 
-本地优先的个人助手：先通过对话了解你（作息、饮食、运动、消费观、健康），再基于记忆给可执行的生活建议。
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![node >=18](https://img.shields.io/badge/node-%3E%3D18-brightgreen)](package.json)
+
+[English](README.en.md)
+
+一个跑在自己电脑上的生活计划助手：先通过聊天了解你，再用代码守住过敏、伤病、预算这些硬约束，最后给出可执行的计划。数据不出本机。
+
+## 它是什么
+
+- **有记忆**：每轮对话后抽取关于你的稳定事实，每条都能追溯到原话，可改可删。
+- **有边界**：跑量上限、伤病降级、备孕/孕期保守规则由规则层计算，模型只负责措辞。
+- **有闭环**：计划可以采纳、换一个、回访；没完成下周就减量，连续完成才加量。
+- **可自托管**：一个 SQLite 文件装下全部数据，服务默认只监听 `127.0.0.1`。
+
+## 不是什么
+
+- 不是医疗产品：不做诊断、不给用药建议、不承诺减脂或疗效。涉及伤病、孕期、慢性病时，请先咨询医生。
+- 不是万能助手：当前只覆盖运动计划闭环；出行建议未实现，饮食入口未开放。
+- 不是云端服务：没有账号体系、没有同步、没有任何行为埋点。
+
+## 快速开始（不需要模型）
+
+```powershell
+npm install
+npm run demo
+```
+
+打开终端打印的地址，粘贴同一屏打印的令牌即可。演示模式使用 mock provider，数据写在 `data/demo.db`，可随时删除。
+
+接真实模型、局域网访问、邮件提醒等配置见下方「接真实模型」与「登录与访问令牌」。
+
+<!-- 截图：发布前补充聊天页、档案面板、计划页三张，放在 docs/assets/ -->
+
+## 为什么不是另一个聊天套壳
+
+```
+档案事实 → 规则层（纯函数，可单测）
+              ├─ 算出跑量上限、时长、强度、能否跑
+              ├─ 伤病 / 备孕 / 预算命中 → 换项目或降量
+              └─ 产出骨架
+                    ↓
+              模型只改写 why 与替代方案
+                    ↓
+              校验：数字必须等于规则值、必须提到卡片项目，否则整份回退骨架
+```
+
+模型可以写错话，但不能改数字。这条分工写进了代码和测试，不靠提示词自觉。
+
+## 当前限制
+
+- 单账号：表结构已按多用户设计，但没有注册与用户管理界面。
+- 启动脚本以 Windows 为主；Linux/macOS 可直接 `node server/index.mjs`。
+- 本地模型需要约 1GB 下载；不想下载时用 `npm run demo`。
+- 抽取召回仍会漏：一句话塞太多信息时可能只抽一部分。
 
 设计文档：[`docs/PLAN.md`](docs/PLAN.md)（三层记忆模型、建议生成管线、成本核算）
+
+发布与推广：[`docs/OSS-LAUNCH.md`](docs/OSS-LAUNCH.md)（发布清单、首月渠道节奏、验证指标）
 
 ---
 
@@ -51,10 +106,10 @@
 
 **尚未实现**
 
-- 饮食 / 出行建议器（目前只有运动周计划）
+- 出行建议器
 - 检索层（FTS5 / 向量）
-- 定时主动推送（现在是手动点「生成」）
 - 加密、云同步
+- 饮食入口：规则和页面已有，但验证不足，暂未在界面开放
 
 ## 建议引擎怎么工作
 
@@ -159,7 +214,7 @@ ASSISTANT_NOTIFY=email
 ASSISTANT_SMTP_USER=你的QQ邮箱@qq.com
 ASSISTANT_SMTP_PASS=授权码          # 邮箱设置里生成的，不是登录密码
 ASSISTANT_NOTIFY_TO=你的QQ邮箱@qq.com
-ASSISTANT_PUBLIC_URL=http://192.168.100.2:8787
+ASSISTANT_PUBLIC_URL=http://<你的局域网IP>:8787
 
 # 2. 验证
 npm run notify:test
@@ -261,12 +316,12 @@ $env:HOST='0.0.0.0'; npm start
 
 ```powershell
 # 1. 模型（约 1GB，几分钟下完）
-curl.exe -L -C - -o C:\Users\zcf\models\qwen2.5-1.5b-instruct-q4_k_m.gguf `
+curl.exe -L -C - -o "$env:USERPROFILE\models\qwen2.5-1.5b-instruct-q4_k_m.gguf" `
   https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/qwen2.5-1.5b-instruct-q4_k_m.gguf
 
 # 2. 运行时（22MB，纯绿色，解压即用）
 curl.exe -L -o llama-cpu.zip https://github.com/ggml-org/llama.cpp/releases/download/b11796/llama-b11796-bin-win-cpu-x64.zip
-Expand-Archive llama-cpu.zip -DestinationPath C:\Users\zcf\Downloads\llama\bin
+Expand-Archive llama-cpu.zip -DestinationPath "$env:USERPROFILE\Downloads\llama\bin"
 
 # 3. 起模型服务（OpenAI 兼容，监听 11435）
 powershell -File scripts\start-model.ps1
@@ -363,7 +418,7 @@ web/app.js            聊天界面与 SSE 消费
 web/profile.js        「我了解到的你」面板：编辑/删除/确认
 web/login.html/js     登录页
 scripts/doctor.mjs    环境体检
-scripts/smoke.mjs     端到端冒烟（26 项检查，含鉴权、隔离、建议、定时、回访、补档案、饮食）
+scripts/smoke.mjs     端到端冒烟（33 项检查，含鉴权、隔离、建议、定时、回访、补档案、饮食）
 scripts/extract-eval.mjs  抽取质量评估（5 段真实语气对话）
 scripts/start-all.ps1     一键起两个模型 + 应用
 scripts/daemon.ps1        守护：每分钟自检，缺什么补什么
