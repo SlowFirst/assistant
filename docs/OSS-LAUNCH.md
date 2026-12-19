@@ -324,7 +324,7 @@
 草稿已备好：`docs/marketing/v2ex.md`、`jike.md`、`reddit.md`。
 
 - [ ] V2EX
-- [ ] 即刻
+- [x] 即刻
 - [ ] Reddit r/LocalLLaMA
 - 验收：24 小时内回完评论；记录每个渠道的访问与跑通数。
 
@@ -373,7 +373,8 @@
 | 2026-12-19 | GitHub Actions `smoke` | `main` / `develop` 共 6 次运行全部 success |
 | 2026-12-19 | 生成 3 张截图与演示 GIF，README 加入界面展示 | `docs/assets/` |
 | 2026-12-19 | 准备 V2EX / 即刻 / Reddit 首发草稿 | `docs/marketing/` |
-| 待办 | 发布渠道帖子、收集首周数据 | P4 / P5 |
+| 2026-12-19 | 即刻首发 | 已发布，圈子待确认；V2EX 当前网络不可达 |
+| 待办 | 掘金/少数派、Reddit（浏览器确认）、V2EX（代理后） | P4 |
 
 ---
 
