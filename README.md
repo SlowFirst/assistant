@@ -278,9 +278,11 @@ powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1 -Remove  
 ```powershell
 npm install
 npm run doctor                                   # 检查 Node、数据库、模型是否就绪
-npm run user:create -- --name 你的名字            # 生成访问令牌（只显示一次，先记下来）
-npm start                                        # 打开 http://127.0.0.1:8787，用令牌登录
+npm run user:create -- --name 你的名字 --password "你的密码"   # 设置访问密码
+npm start                                        # 打开 http://127.0.0.1:8787，用密码登录
 ```
+
+> 也可以继续用随机令牌：`npm run user:create -- --name 你的名字`，终端会打印一串 43 位令牌，复制保存。
 
 > 两个脚本都按**端口是否真的响应**来判断服务状态，而不是只看 pid 文件——
 > Windows 的 pid 会被复用，只查 pid 会出现"以为在跑，其实早就退了"（踩过一次：
@@ -294,14 +296,18 @@ $env:ASSISTANT_LLM='mock'; npm start
 
 ## 登录与访问令牌
 
-服务不再匿名开放：除了 `/api/health` 和静态页，所有接口都要求令牌。
+服务不再匿名开放：除了 `/api/health` 和静态页，所有接口都要求凭证。
 
-- 令牌用 `npm run user:create` 生成，**只在终端显示一次**，库里只存 sha256 哈希；
-- 登录页（`/login.html`）粘贴令牌后换成 HttpOnly cookie，30 天有效；
+- 两种都可以，登录页填任意一种：
+  - **自定义密码**：`npm run user:create -- --password "至少 8 位"`；
+  - **随机令牌**：`npm run user:create`，终端打印一次，复制保存。
+- 登录页（`/login.html`）验证后换成 HttpOnly cookie，30 天有效；
 - 登录失败每分钟限 5 次，防暴力猜；
-- 丢失令牌：`npm run user:create -- --rotate` 换一个（旧的立即失效）。
+- 忘记密码/令牌：先停服务，再重新执行 `user:create -- --password ...` 或 `--rotate`（旧的立即失效）。
 
-**顺序很重要**：`user:create` 要在服务停止时执行，否则服务内存里的库会把文件覆盖，刚生成的令牌会丢。
+密码只存 sha256 哈希，适合本机/局域网使用；建议 12 位以上，不要复用其他网站的密码。
+
+**顺序很重要**：`user:create` 要在服务停止时执行，否则服务内存里的库会把文件覆盖，刚设置的凭证会丢。检测到服务在跑时命令会直接退出。
 
 ### 让同一个局域网的手机/平板访问
 

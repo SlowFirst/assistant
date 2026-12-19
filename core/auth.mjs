@@ -32,9 +32,9 @@ export function upsertUser(store, { id, name }) {
   return Number(store.run('insert into users(name, token_hash, created_at) values (?, ?, ?)', [name, '', now]).lastInsertRowid);
 }
 
-/** 设置/轮换令牌，返回明文（只此一次可见）。 */
-export function issueToken(store, userId) {
-  const token = newToken();
+/** 设置/轮换访问凭证，返回明文（只此一次可见）。可传入自定义密码，否则生成随机令牌。 */
+export function issueToken(store, userId, secret = null) {
+  const token = secret ? String(secret) : newToken();
   store.run('update users set token_hash = ? where id = ?', [hashToken(token), userId]);
   store.save();
   return token;

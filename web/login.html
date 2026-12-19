@@ -9,19 +9,21 @@
   <body class="login-body">
     <main class="login-card">
       <h1>小助</h1>
-      <p class="login-hint">本地生活计划助手 · 需要访问令牌</p>
+      <p class="login-hint">本地生活计划助手 · 输入访问令牌或密码</p>
 
       <form id="login-form" class="login-form">
-        <label for="token">访问令牌</label>
-        <input id="token" type="password" autocomplete="current-password" placeholder="粘贴令牌" required />
+        <label for="token">访问令牌 / 密码</label>
+        <input id="token" type="password" autocomplete="current-password" placeholder="输入访问令牌或密码" required />
+        <label class="login-show"><input id="show" type="checkbox" /> 显示输入内容</label>
         <button id="submit" type="submit">进入</button>
       </form>
 
       <p id="error" class="login-error" hidden></p>
 
       <p class="login-foot">
-        令牌在电脑上运行 <code>npm run demo</code>（演示）或 <code>npm run user:create</code> 生成，只显示一次。<br />
-        数据库和模型都在本机，令牌不经过任何服务器。
+        在电脑上设置自己的密码：<code>npm run user:create -- --password "你的密码"</code><br />
+        演示模式：<code>npm run demo</code>（会打印临时令牌）<br />
+        只保存哈希，忘记后需要在电脑上重新设置。数据不经过任何服务器。
       </p>
     </main>
 

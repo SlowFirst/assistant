@@ -3,6 +3,11 @@ const form = document.getElementById('login-form');
 const input = document.getElementById('token');
 const button = document.getElementById('submit');
 const error = document.getElementById('error');
+const show = document.getElementById('show');
+
+show?.addEventListener('change', () => {
+  input.type = show.checked ? 'text' : 'password';
+});
 
 // 已经登录过就直接进主界面
 try {
