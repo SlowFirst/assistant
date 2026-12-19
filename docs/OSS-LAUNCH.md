@@ -58,15 +58,13 @@
 
 ### 1.0 仓库结构（最高优先级）
 
-- [ ] 处理 `main` 空壳：
-  - 方案 A（推荐）：`git checkout main && git merge develop && git push origin main`，之后以 `main` 为发布分支；
-  - 方案 B：把 GitHub 默认分支改为 `develop`（不推荐，长期仍会有两套历史）。
-- [ ] 确认 GitHub 默认分支与发布分支一致
+- [x] 处理 `main` 空壳：已把 `develop` 快进合并到 `main` 并推送（`1b4e14b`）
+- [ ] 确认 GitHub 默认分支与发布分支一致（本地无法读取，需网页确认）
 - [ ] 仓库设置：
   - [ ] About 描述改为对外一句话，不写内部代号
   - [ ] 设置 topics：`local-first`、`privacy`、`llm`、`personal-assistant`、`qwen`、`sqlite`、`self-hosted`
   - [ ] 上传 social preview（1280×640，界面截图 + 一句话）
-- [ ] 确认公开范围：转 public 前完成 1.2 清理
+- [ ] 确认公开范围：转 public 前完成 1.2 清理（清理已完成）
 - [ ] 公开后再验证一次匿名访问：无痕窗口打开仓库应能看到 README 与代码
 
 ### 1.1 法务与元数据
@@ -291,33 +289,33 @@
 
 ### P0：仓库可公开（阻塞项）
 
-- [ ] 合并 `develop` 到 `main` 并推送
+- [x] 合并 `develop` 到 `main` 并推送
 - [ ] 确认默认分支、About、topics、social preview
-- [ ] 加 LICENSE（建议 AGPL-3.0）
-- [ ] 清理个人路径与历史密钥
+- [x] 加 LICENSE（AGPL-3.0-only）
+- [x] 清理个人路径与历史密钥
 - [ ] 转 public，并用无痕窗口验证匿名可见
 - 验收：陌生人打开仓库能看到完整 README 与代码，且无个人信息。
 
 ### P1：可跑通（阻塞项）
 
-- [ ] `npm run demo` 可用（mock + 自动演示用户）
-- [ ] README 快速开始压缩到两条命令
-- [ ] `npm run smoke` 在干净环境全绿
-- [ ] Windows CI 跑 smoke
+- [x] `npm run demo` 可用（mock + 自动演示用户）
+- [x] README 快速开始压缩到两条命令
+- [x] `npm run smoke` 在干净环境全绿（33 项）
+- [x] Windows CI 配置已加（`windows-latest` + Node 22）
 - 验收：找 1 个没用过项目的人，按 README 独立跑通。
 
 ### P2：门面
 
 - [ ] 截图 3 张：聊天、档案证据、计划卡片
 - [ ] 30 秒 GIF
-- [ ] README 首屏重写（定位、截图、命令、边界、限制）
-- [ ] 英文摘要
+- [x] README 首屏重写（定位、截图位、命令、边界、限制）
+- [x] 英文摘要
 - 验收：不看其他材料，只看 README 能说出「它是什么、不是什么、怎么跑」。
 
 ### P3：发布物
 
-- [ ] tag `v0.1.0` + Release Notes
-- [ ] Issue 模板（跑不起来 / 建议不对）
+- [ ] tag `v0.1.0` + Release Notes（Notes 已写好，tag 待打）
+- [x] Issue 模板（跑不起来 / 建议不对）
 - [ ] Discussions 开启
 - 验收：Release 页能独立完成下载与启动。
 
@@ -355,9 +353,25 @@
 
 ---
 
+## 9. 执行记录
+
+| 日期 | 动作 | 结果 |
+|---|---|---|
+| 2026-12-19 | 添加 AGPL-3.0 `LICENSE`，补 `package.json` 元数据 | 完成 |
+| 2026-12-19 | 新增 `scripts/demo.mjs` 与 `npm run demo` | `health=true provider=mock`，令牌登录 `/api/me` 返回「演示用户」 |
+| 2026-12-19 | README 首屏重写、`README.en.md`、页面统一改称「生活计划助手」 | 完成 |
+| 2026-12-19 | 清理个人路径、删除 `git-proxy-fix.bat`、扫描历史密钥 | 仅命中占位符 |
+| 2026-12-19 | 添加 `.github/workflows/smoke.yml`、Issue 模板、Release Notes 草稿 | 完成（Actions 首次运行待网页确认） |
+| 2026-12-19 | `node scripts\smoke.mjs` | 33 项全部通过 |
+| 2026-12-19 | `develop` 快进合并到 `main` 并推送 | `1b4e14b` |
+| 2026-12-19 | 仍待人工/网页操作 | 转 public、About、topics、social preview、Discussions、截图/GIF、渠道发帖 |
+
+---
+
 ## 变更记录
 
 | 日期 | 变更 |
 |---|---|
 | 2026-12-19 | 初稿：发布清单、首周渠道、验证指标 |
 | 2026-12-19 | 补充现状诊断、人群优先级、首月路线、内容选题、执行看板、与产品开发的关系 |
+| 2026-12-19 | 执行发布准备：许可证、演示模式、CI、Issue 模板、README 门面；记录执行结果 |
