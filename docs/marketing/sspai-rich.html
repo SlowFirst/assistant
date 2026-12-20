@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>少数派正文（富文本版）</title>
+    <style>
+      body {
+        max-width: 720px;
+        margin: 40px auto;
+        padding: 0 24px 80px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 16px;
+        line-height: 1.85;
+        color: #222;
+      }
+      h2 {
+        font-size: 22px;
+        line-height: 1.4;
+        margin: 36px 0 14px;
+      }
+      p { margin: 0 0 16px; }
+      ul, ol { margin: 0 0 16px; padding-left: 24px; }
+      li { margin: 6px 0; }
+      strong { font-weight: 700; }
+      pre {
+        margin: 0 0 16px;
+        padding: 14px 16px;
+        background: #f5f7f9;
+        border: 1px solid #e5e8eb;
+        border-radius: 8px;
+        overflow-x: auto;
+      }
+      code {
+        font-family: Consolas, "SFMono-Regular", Menlo, monospace;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      a { color: #0b6bcb; }
+    </style>
+  </head>
+  <body>
+    <p>我受够了两件事。</p>
+
+    <p>一是通用 AI 助手记不住我的约束。聊过膝盖有旧伤，下一次它还是能安排爬坡跑；说过花生过敏，它仍然会推荐带花生的菜。</p>
+
+    <p>二是不敢把作息、伤病、饮食这些数据传到别人的服务器。不是不信任某一家公司，而是这类数据一旦上传，就很难再收回来。</p>
+
+    <p>所以我做了一个跑在自己电脑上的生活计划助手。它的原则很朴素：<strong>先通过聊天了解我，再用代码守住硬约束，模型只负责把话说明白。</strong></p>
+
+    <h2>它怎么记住我</h2>
+
+    <p>每轮对话之后，它会把关于我的稳定事实抽成结构化字段：作息、伤病、忌口、预算、每周能跑几次。</p>
+
+    <p>每条事实都保留原话依据，我可以点开看「它是从哪句话知道的」，也可以直接改或删。临时状态（比如「这两天胃不舒服」）不会被写成长期事实。</p>
+
+    <p>这一步看起来不起眼，但它决定了后面所有建议是不是建立在真实信息上。</p>
+
+    <h2>为什么不让模型算数字</h2>
+
+    <p>这是我做这个项目最坚持的一点。</p>
+
+    <p>跑量上限、伤病降级、预算这些是硬约束，不能让概率模型自由发挥。所以：</p>
+
+    <ul>
+      <li>规则层是纯函数，负责算出所有数字；</li>
+      <li>每个数字都有单测；</li>
+      <li>模型只写「为什么推荐这个」和替代方案；</li>
+      <li>输出必须能对上规则层的数字，否则整份回退到骨架文案。</li>
+    </ul>
+
+    <p>模型可以写错话，但不能改数字。</p>
+
+    <h2>一周计划长什么样</h2>
+
+    <p>它现在只把「跑步」这一条闭环做完了：</p>
+
+    <ol>
+      <li>根据档案生成本周计划，包含天数、时长、强度；</li>
+      <li>我可以采纳、换一个，或者不要；</li>
+      <li>一周后它回访完成情况；</li>
+      <li>没完成就减量，连续两周完成才加量。</li>
+    </ol>
+
+    <p>计划卡片里会写清楚为什么这样安排，比如膝盖有旧伤时会自动避开坡跑和跳跃。</p>
+
+    <h2>数据在哪里</h2>
+
+    <ul>
+      <li>数据存在一个 SQLite 文件里；</li>
+      <li>模型跑在本机，默认只监听 <code>127.0.0.1</code>；</li>
+      <li>没有账号体系，没有云端同步，也没有任何行为统计。</li>
+    </ul>
+
+    <p>局域网里手机也能访问，但需要自己设置访问密码。</p>
+
+    <h2>它不做什么</h2>
+
+    <ul>
+      <li>不做诊断，不给用药建议，不承诺减脂或疗效；</li>
+      <li>不是全能助手：出行建议还没做，饮食入口也还没开放；</li>
+      <li>只有一个账号，没有注册和找回密码界面。</li>
+    </ul>
+
+    <p>如果你想要的是一个「什么都能问」的 AI，它不适合你。它更像一个记得住约束、按周给计划的工具。</p>
+
+    <h2>怎么试</h2>
+
+    <p>不想下载模型也能看界面：</p>
+
+    <pre><code>npm install
+npm run demo</code></pre>
+
+    <p>终端会打印地址和令牌，用 mock 模式把聊天、档案、计划整条链路跑起来。</p>
+
+    <p>项目地址：<a href="https://github.com/SlowFirst/assistant">https://github.com/SlowFirst/assistant</a></p>
+
+    <p>如果你也在做类似的事，尤其是「模型不能碰数字」这类约束，欢迎交流你的做法。</p>
+  </body>
+</html>

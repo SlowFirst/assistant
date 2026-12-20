@@ -1,19 +1,18 @@
 # 首发文案（P4）
 
-发布顺序：即刻 → Reddit r/LocalLLaMA → V2EX（网络可达时）→ 掘金 / 少数派。每帖只改标题和开头，其余按渠道调整。
+发布顺序：即刻 → 掘金 → 知乎 → GitHub Discussions → dev.to。每帖只改标题和开头，其余按渠道调整。
 
 ## 渠道可达性（2026-12-19 实测）
 
 | 渠道 | 结果 | 说明 |
 |---|---|---|
 | 即刻 `okjike.com` | 200 | 已发（2026-12-19） |
-| Reddit `reddit.com` | 200 / API 被限 | 页面能开，`about/rules.json` 返回 network security 拦截；先在浏览器登录确认再发 |
-| 掘金 `juejin.cn` | 200 | 可用，下一篇 |
-| 少数派 `sspai.com` | 200 | 可用，审稿周期较长 |
-| 知乎 `zhihu.com` | 302 | 可用（跳登录） |
-| V2EX `v2ex.com` | 连接被重置 | 当前网络被 Cloudflare 节点 reset，换代理或手机热点再试 |
+| dev.to `dev.to` | 200 | 已发（2026-12-19） |
+| 掘金 `juejin.cn` | 200 | 已发（2026-12-19） |
+| 少数派 `sspai.com` | 200 | 未发布：需实名认证 |
+| 知乎 `zhihu.com` | 302 | 已发文章（2026-12-19） |
+| GitHub Discussions | 200 | 已发（2026-12-19） |
 
-V2EX 不通时不要反复刷新：`curl https://www.v2ex.com` 返回 `Connection was reset` 就跳过，先发即刻和 Reddit。
 
 ## 通用规则
 
@@ -28,8 +27,19 @@ V2EX 不通时不要反复刷新：`curl https://www.v2ex.com` 返回 `Connectio
 | 渠道 | 发布时间 | 浏览 | 仓库访问 | clone/下载 | 跑通 | issue |
 |---|---|---|---|---|---|---|
 | 即刻 | 2026-12-19 | 已发 | | | | |
-| Reddit | | | | | | |
-| V2EX | | | | | | |
-| 掘金/少数派 | | | | | | |
+| dev.to | 2026-12-19 | 已发 | | | | |
+| 掘金 | 2026-12-19 | 已发 | | | | |
+| 少数派 | 未发布 | 需实名认证 | | | | |
+| 知乎 | 2026-12-19 | 已发文章 | | | | |
+| GitHub Discussions | 2026-12-19 | 已发 | | | | |
 
 数据来源：各平台后台 + GitHub Insights。不要为了指标加埋点。
+
+## 发布链接
+
+- 即刻：https://web.okjike.com/u/121f39d7-0d52-4586-8980-cc677b558166/post/6b266004377d3c8ff942d502
+- 掘金：https://juejin.cn/post/7720842651529101346
+- dev.to：https://dev.to/slowfirst/i-built-a-local-first-planner-where-the-llm-cannot-change-the-numbers-pll
+- 少数派：未发布（需实名认证）
+- 知乎：https://zhuanlan.zhihu.com/p/2118012317216593640
+- GitHub Discussions：https://github.com/SlowFirst/assistant/discussions/2

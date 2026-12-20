@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>知乎专栏正文（富文本版）</title>
+    <style>
+      body {
+        max-width: 720px;
+        margin: 40px auto;
+        padding: 0 24px 80px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 16px;
+        line-height: 1.85;
+        color: #222;
+      }
+      h2 { font-size: 22px; line-height: 1.4; margin: 36px 0 14px; }
+      p { margin: 0 0 16px; }
+      ul, ol { margin: 0 0 16px; padding-left: 24px; }
+      li { margin: 6px 0; }
+      strong { font-weight: 700; }
+      pre {
+        margin: 0 0 16px;
+        padding: 14px 16px;
+        background: #f5f7f9;
+        border: 1px solid #e5e8eb;
+        border-radius: 8px;
+        overflow-x: auto;
+      }
+      code { font-family: Consolas, "SFMono-Regular", Menlo, monospace; font-size: 14px; line-height: 1.6; }
+      a { color: #0b6bcb; }
+    </style>
+  </head>
+  <body>
+    <p>通用 AI 助手有两个问题：它记不住你的硬约束，你也不敢把作息、伤病、饮食这些数据交给它。</p>
+
+    <p>我做了一个本地优先的个人计划助手。核心原则只有一条：<strong>模型可以写错话，但不能改数字。</strong></p>
+
+    <h2>为什么不让模型算数字</h2>
+
+    <p>概率模型无法保证「膝盖有伤时不安排坡跑」这类硬约束。一次违反，用户信任就没了。</p>
+
+    <p>所以我把可验证的部分全部拿回代码里：</p>
+
+    <ul>
+      <li>跑量上限、伤病降级、预算由规则层计算，规则层是纯函数；</li>
+      <li>每个数字都有对应单测；</li>
+      <li>模型只写「为什么推荐这个」和替代方案；</li>
+      <li>输出必须能对上规则层的数字，否则整份回退到骨架文案。</li>
+    </ul>
+
+    <p>模型可以写错话，但不能改数字。这条分工写进了代码和测试，不靠提示词自觉。</p>
+
+    <h2>记忆不是一段越来越长的提示词</h2>
+
+    <p>我的做法是把记忆拆成三层。</p>
+
+    <p><strong>第一，结构化抽取。</strong>每轮对话后把稳定事实抽成字段，比如作息、伤病、忌口、预算。每条事实带置信度、来源和原话依据，临时状态不会被写成长期事实。</p>
+
+    <p><strong>第二，合并与覆盖。</strong>多值字段合并，同主题的新说法覆盖旧值；低置信度的先进入待确认，不直接生效。档案必须可编辑、可删除，否则用户没法纠正错误记忆。</p>
+
+    <p><strong>第三，硬约束不交给模型。</strong>这是和普通「AI 记忆」最大的区别。记忆可以模糊，约束不能。</p>
+
+    <h2>一条建议是怎么生成的</h2>
+
+    <p>流程大概是：</p>
+
+    <pre><code>档案事实 → 规则层（纯函数，可单测）
+              ├─ 算跑量上限、时长、强度、能否跑
+              ├─ 伤病 / 备孕 / 预算命中 → 换项目或降量
+              └─ 产出骨架
+                    ↓
+              模型只改写 why 与替代方案
+                    ↓
+              校验：数字必须等于规则值、必须提到卡片项目，否则整份回退骨架</code></pre>
+
+    <p>用户看到的每一条计划，都能在规则层找到对应的数字来源。</p>
+
+    <h2>实际用起来是什么样</h2>
+
+    <p>目前只完成了跑步周计划这一条闭环：</p>
+
+    <ol>
+      <li>根据档案生成本周计划，包含天数、时长、强度；</li>
+      <li>可以采纳、换一个，或者不要；</li>
+      <li>一周后回访完成情况；</li>
+      <li>没完成就减量，连续两周完成才加量。</li>
+    </ol>
+
+    <p>计划卡片里会写清楚为什么这样安排，比如膝盖有旧伤时会自动避开坡跑和跳跃。</p>
+
+    <h2>数据在哪里</h2>
+
+    <ul>
+      <li>数据存在一个 SQLite 文件里；</li>
+      <li>模型跑在本机，默认只监听 127.0.0.1；</li>
+      <li>没有账号体系，没有云端同步，也没有任何行为统计。</li>
+    </ul>
+
+    <h2>它不做什么</h2>
+
+    <p>不做诊断，不给用药建议，不承诺减脂或疗效。不是全能助手：出行建议还没做，饮食入口还没开放。只有一个账号，没有注册和找回密码界面。</p>
+
+    <p>如果你想要的是一个「什么都能问」的 AI，它不适合你。它更像一个记得住约束、按周给计划的工具。</p>
+
+    <h2>怎么试</h2>
+
+    <p>不想下载模型也能看界面：</p>
+
+    <pre><code>npm install
+npm run demo</code></pre>
+
+    <p>终端会打印地址和令牌，用 mock 模式把聊天、档案、计划整条链路跑起来。</p>
+
+    <p>项目地址：<a href="https://github.com/SlowFirst/assistant">https://github.com/SlowFirst/assistant</a></p>
+
+    <p>利益相关：我是这个项目的作者。</p>
+  </body>
+</html>

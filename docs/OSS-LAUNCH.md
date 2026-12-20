@@ -124,7 +124,7 @@
 
 | 人群 | 在乎什么 | 首选渠道 | 转化特点 | 进入条件 |
 |---|---|---|---|---|
-| **A. 本地 LLM / self-hosted 玩家** | llama.cpp、SQLite、零云依赖 | V2EX、Reddit r/LocalLLaMA、r/selfhosted | star/issue 高，日常使用低 | 第 1 节完成即可 |
+| **A. 本地 LLM / self-hosted 玩家** | llama.cpp、SQLite、零云依赖 | dev.to、即刻 | star/issue 高，日常使用低 | 第 1 节完成即可 |
 | **B. 数据敏感的效率工具用户** | 不上传、不要账号、可备份 | 少数派、即刻、知乎 | 中 | 有截图与稳定 demo |
 | **C. 想开始跑步的普通人** | 具体计划、别让我想 | 小红书、B站 | 量大但门槛高 | 有演示视频/打包版 |
 
@@ -135,7 +135,7 @@
 | 周 | 目标 | 必须完成 | 验收 |
 |---|---|---|---|
 | **Week 0** | 可被传播 | 1.0 分支、1.1 许可证、1.2 清理、`npm run demo`、GIF/截图 | 无痕窗口能看仓库；两条命令跑起来 |
-| **Week 1** | 技术圈首发 | V2EX、Reddit、即刻；Issue 模板 | 至少 3 人明确跑通 |
+| **Week 1** | 技术圈首发 | dev.to、即刻、掘金；Issue 模板 | 至少 3 人明确跑通 |
 | **Week 2** | 深度内容 | 掘金/知乎长文、FAQ、`good first issue` | 至少 3 条有效反馈 |
 | **Week 3–4** | 普通用户 | 小红书图文、B站 3 分钟录屏、5 个真实试用 | 至少 1 个用户连续用满一周 |
 
@@ -146,8 +146,8 @@
 | D-2 | 完成第 1 节所有必须项 | 可公开的仓库 |
 | D-1 | 录制 GIF、写三版文案、准备截图 | 素材包 |
 | D0 | 仓库转 public、打 tag、发 Release | 发布链接 |
-| D1 | V2EX、即刻 | 2 条帖子 |
-| D2 | Reddit（r/LocalLLaMA、r/selfhosted）、掘金 | 2 条英文帖 + 1 篇技术文 |
+| D1 | 即刻、掘金 | 2 条帖子 |
+| D2 | dev.to、掘金 | 1 篇英文帖 + 1 篇技术文 |
 | D3 | 少数派、知乎回答 | 2 条面向效率用户的帖子 |
 | D4 | 发布技术文《为什么让模型只写措辞，数字交给代码》 | 1 篇长文 |
 | D5 | 跑步社群轻量分享（不涉疗效） | 1 条分享 |
@@ -157,11 +157,8 @@
 
 | 渠道 | 人群 | 形式 | 预期 | 风险 |
 |---|---|---|---|---|
-| V2EX | 开发者、自托管爱好者 | 「分享创造」帖 | 首批跑通用户 | 容易变成技术挑刺 |
 | 即刻 | 独立开发者、AI 使用者 | 短图文 + GIF | 曝光 | 转化低 |
 | 少数派 | 效率工具用户 | 长文/Matrix 帖 | 高质量用户 | 审稿周期 |
-| Reddit r/LocalLLaMA | 本地模型玩家 | 英文帖 + 架构说明 | 技术反馈 | 需要英文能力 |
-| Reddit r/selfhosted | 自托管人群 | 强调单文件 SQLite、零云依赖 | 自托管用户 | 对 Windows-only 敏感 |
 | 掘金 | 国内开发者 | 架构文 | 长期搜索流量 | 与产品用户重合低 |
 | 小红书 | 普通用户 | 「数据不出本机」图文 | 女性/健康人群 | 合规措辞要求高 |
 | 知乎 | 搜索流量 | 回答「有没有本地 AI 助手」类问题 | 长尾 | 易被当成广告 |
@@ -175,8 +172,8 @@
 
 ### 2.5 内容选题（按渠道分配）
 
-1. 《我把计划里的数字从大模型手里拿走了》→ V2EX / 掘金 / 知乎（架构）
-2. 《1.5B 对话 + 3B 抽取：在家用 CPU 跑一个私人助手》→ Reddit / V2EX（本地模型）
+1. 《我把计划里的数字从大模型手里拿走了》→ 掘金 / 知乎（架构）
+2. 《1.5B 对话 + 3B 抽取：在家用 CPU 跑一个私人助手》→ dev.to（本地模型）
 3. 《为什么你的 AI 助手总忘了你花生过敏》→ 小红书 / 即刻（记忆与证据）
 4. 《一个 SQLite 文件装下全部数据》→ r/selfhosted / 少数派（隐私）
 5. 《0 元/月跑一个私人计划助手》→ 即刻 / 知乎（成本）
@@ -261,13 +258,9 @@
 
 > A local-first personal planning assistant. It learns about you through chat, enforces hard constraints in code, and lets the LLM handle only the wording. Your data never leaves your machine.
 
-### V2EX 标题
+### dev.to 标题
 
-> [分享创造] 做了个跑在本机的个人计划助手，模型只写措辞，数字由代码算
-
-### Reddit 标题
-
-> I built a local-first personal assistant where the LLM is not allowed to change the numbers
+> I built a local-first planner where the LLM cannot change the numbers
 
 ### 小红书标题
 
@@ -321,11 +314,14 @@
 
 ### P4：首发
 
-草稿已备好：`docs/marketing/v2ex.md`、`jike.md`、`reddit.md`。
+草稿已备好：`docs/marketing/jike.md`、`juejin.md`、`zhihu.md`、`sspai.md`、`discussions.md`、`devto.md`。
 
-- [ ] V2EX
 - [x] 即刻
-- [ ] Reddit r/LocalLLaMA
+- [x] 掘金
+- [ ] 少数派（未发布：需实名认证）
+- [x] 知乎（文章已发）
+- [x] GitHub Discussions（Show and tell，无需实名）
+- [x] dev.to（英文开发者社区）
 - 验收：24 小时内回完评论；记录每个渠道的访问与跑通数。
 
 ### P5：复盘与迭代
@@ -372,9 +368,14 @@
 | 2026-12-19 | Release `v0.1.0` 重做到 `main` | tag 指向 `4ce49d7`，源码包不再含旧地址 |
 | 2026-12-19 | GitHub Actions `smoke` | `main` / `develop` 共 6 次运行全部 success |
 | 2026-12-19 | 生成 3 张截图与演示 GIF，README 加入界面展示 | `docs/assets/` |
-| 2026-12-19 | 准备 V2EX / 即刻 / Reddit 首发草稿 | `docs/marketing/` |
-| 2026-12-19 | 即刻首发 | 已发布，圈子待确认；V2EX 当前网络不可达 |
-| 待办 | 掘金/少数派、Reddit（浏览器确认）、V2EX（代理后） | P4 |
+| 2026-12-19 | 准备即刻 / 掘金 / 知乎首发草稿 | `docs/marketing/` |
+| 2026-12-19 | 即刻首发 | https://web.okjike.com/u/121f39d7-0d52-4586-8980-cc677b558166/post/6b266004377d3c8ff942d502 |
+| 2026-12-19 | 掘金长文首发 | https://juejin.cn/post/7720842651529101346 |
+| 2026-12-19 | 少数派 Matrix 草稿完成 | 未发布：需实名认证（姓名+身份证） |
+| 2026-12-19 | GitHub Discussions 首发 | https://github.com/SlowFirst/assistant/discussions/2 |
+| 2026-12-19 | 知乎专栏首发 | https://zhuanlan.zhihu.com/p/2118012317216593640 |
+| 2026-12-19 | dev.to 首发 | https://dev.to/slowfirst/i-built-a-local-first-planner-where-the-llm-cannot-change-the-numbers-pll |
+| 待办 | 少数派（需实名，暂缓） | P4 |
 
 ---
 
