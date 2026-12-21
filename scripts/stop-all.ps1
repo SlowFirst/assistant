@@ -28,3 +28,17 @@ foreach ($name in 'app', 'chat', 'extract') {
 
   Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
+
+# 补一刀：pid 文件可能被启动竞态覆盖成死 pid，按端口找真正在监听的进程。
+# 只停进程名对得上的，避免误杀。
+$ports = @{ 8787 = 'node'; 11435 = 'llama-server'; 11436 = 'llama-server' }
+foreach ($port in $ports.Keys) {
+  $conn = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $conn) { continue }
+
+  $proc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+  if ($proc -and $proc.ProcessName -eq $ports[$port]) {
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Write-Host ("[port {0}] 已停止 {1} pid={2}" -f $port, $proc.ProcessName, $proc.Id)
+  }
+}

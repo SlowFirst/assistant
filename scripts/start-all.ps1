@@ -115,8 +115,10 @@ if ($appHealthy) {
 }
 
 if (Test-Path $appPid) {
-  $old = Get-Content $appPid -ErrorAction SilentlyContinue
-  if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
+  $old = Get-Content $appPid -ErrorAction SilentlyContinue | Select-Object -First 1
+  # 只认 "node + server/index.mjs"：pid 会被复用，别把别的 node 进程杀掉
+  $oldInfo = if ($old) { Get-CimInstance Win32_Process -Filter ("ProcessId=" + $old) -ErrorAction SilentlyContinue } else { $null }
+  if ($oldInfo -and $oldInfo.Name -eq 'node.exe' -and $oldInfo.CommandLine -match 'server[\\/]index\.mjs') {
     Write-Host ("[app] pid {0} 还活着但端口没响应，重启它" -f $old)
     Stop-Process -Id $old -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
@@ -143,12 +145,30 @@ $app = Start-Process -FilePath 'node' -ArgumentList @('server/index.mjs') -Worki
   -RedirectStandardOutput (Join-Path $logDir 'app.log') `
   -RedirectStandardError  (Join-Path $logDir 'app.err.log')
 
-$app.Id | Set-Content -Path $appPid
 Start-Sleep -Seconds 2
 
+# 启动有竞态：守护和看门狗同时跑时，第二个实例会因端口占用立刻退出。
+# 所以以"真正在监听 8787 的进程"为准写 pid，而不是刚拉起的那个。
+$appId = $app.Id
+$listener = Get-NetTCPConnection -State Listen -LocalPort 8787 -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($listener) {
+  $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+  if ($owner -and $owner.ProcessName -eq 'node') { $appId = $owner.Id }
+}
+
+if ($app.HasExited -and -not $listener) {
+  Write-Host '[app] 启动后立刻退出了，最后几行错误：'
+  Get-Content (Join-Path $logDir 'app.err.log') -Tail 5 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("      " + $_) }
+  Remove-Item $appPid -Force -ErrorAction SilentlyContinue
+  return
+}
+
+if (Test-Path $appPid) { Remove-Item $appPid -Force -ErrorAction SilentlyContinue }
+if ($appId) { $appId | Set-Content -Path $appPid }
+
 if ($Lan) {
-  Write-Host ("[app] pid={0} → 本机 http://127.0.0.1:8787 · 手机 http://{1}:8787" -f $app.Id, $lanIp)
+  Write-Host ("[app] pid={0} → 本机 http://127.0.0.1:8787 · 手机 http://{1}:8787" -f $appId, $lanIp)
   Write-Host '      手机需在同一 WiFi；连不上就先看 Windows 网络是不是"专用网络"，以及防火墙是否放行了 8787。'
 } else {
-  Write-Host ("[app] pid={0} → http://127.0.0.1:8787" -f $app.Id)
+  Write-Host ("[app] pid={0} → http://127.0.0.1:8787" -f $appId)
 }

@@ -242,6 +242,9 @@ async function main() {
     fs.rmSync(`${dbFile}.tmp`, { force: true });
   }
 
+  // --- 抽取慢不能挡住下一句 ---
+  await testExtractionDoesNotBlock();
+
   // --- 复读守卫（独立实例，用 stub provider）---
   await testRepeatGuard();
 
@@ -437,6 +440,85 @@ async function testChatConcurrency() {
 
     step('聊天并发：同会话 409 / 中断不留孤儿消息');
   } finally {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(db, { force: true });
+    fs.rmSync(`${db}.tmp`, { force: true });
+  }
+}
+
+/**
+ * 回归：回复已经吐完、抽取还没跑完时，下一句必须能发出去。
+ * 真实故障：CPU 上 3B 抽取要几十秒，守卫等到抽取结束才释放，用户看到回复后立刻追问全是 409。
+ */
+async function testExtractionDoesNotBlock() {
+  const db = path.join(HERE, '..', 'data', `smoke-extract-${Date.now()}.db`);
+
+  const seed = await openStore(db);
+  seed.run('update users set token_hash = ? where id = 1', [hashToken(TOKEN)]);
+  seed.save();
+  seed.close();
+
+  let releaseExtract = null;
+  const extractGate = new Promise((resolve) => {
+    releaseExtract = resolve;
+  });
+  let extractStarted = false;
+
+  const slowExtractor = async () => {
+    extractStarted = true;
+    await extractGate;
+    return [];
+  };
+
+  const { server, store, url } = await startServer({
+    port: 0,
+    provider: createMockProvider({ delayMs: 0 }),
+    dbFile: db,
+    extractor: slowExtractor,
+  });
+
+  try {
+    const conv = await post(`${url}/api/conversations`, { title: '抽取不挡下一句' });
+    const id = conv.conversation.id;
+
+    const first = await fetch(`${url}/api/conversations/${id}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ content: '第一句' }),
+    });
+    assert.equal(first.status, 200);
+
+    // 读到 done 事件为止：此时回复已完整，抽取还在挂着
+    const reader = first.body.getReader();
+    const decoder = new TextDecoder();
+    let seen = '';
+    while (!seen.includes('event: done')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += decoder.decode(value, { stream: true });
+    }
+    assert.ok(seen.includes('event: done'), '第一轮应当先收到 done');
+    assert.equal(extractStarted, true, '抽取应在 done 之后启动');
+
+    const second = await fetch(`${url}/api/conversations/${id}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ content: '第二句' }),
+    });
+    assert.equal(second.status, 200, '抽取还没结束，第二句也不该被 409 挡掉');
+
+    releaseExtract();
+    await second.text();
+
+    while (true) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+
+    step('抽取慢不挡下一句：done 之后立即解锁会话');
+  } finally {
+    releaseExtract?.();
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(db, { force: true });

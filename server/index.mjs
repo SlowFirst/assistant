@@ -3,6 +3,7 @@ import '../core/env.mjs'; // 必须第一个：.env 要在其它模块读 proces
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { openStore } from '../db/index.mjs';
@@ -423,6 +424,10 @@ async function handleChat(req, res, { store, provider, extractor, userId, conver
     // 检测到整段复读并重生成过：把气泡内容替换掉（流式已经吐过旧文本）
     if (result.regenerated) send('replace', { text: result.text, reason: 'duplicate' });
 
+    // 回复已经完整发出，立刻解锁会话。抽取慢（CPU 上可能几十秒）不该挡住下一句，
+    // 否则用户看到回复后马上追问会一直收到 409。
+    activeTurns.delete(conversationId);
+
     // 抽取放在 done 之后：用户已经看到回复，档案更新晚一两秒不影响体验。
     if (extractor && result.text && !result.failure) {
       try {
@@ -601,10 +606,24 @@ function acquireLock(lockFile) {
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+
+  // Windows 上 pid 会被复用：kill(pid,0) 成功不代表还是我们的进程。
+  // 只按 pid 判断会出现"锁被 RuntimeBroker 之类的进程占着，服务永远起不来"。
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' });
+      const name = String(out).trim().split('","')[0].replace(/^"/, '').toLowerCase();
+      const self = path.basename(process.execPath).toLowerCase();
+      if (name && name !== self) return false;
+    } catch {
+      // tasklist 不可用时保守处理：认为它还活着
+    }
+  }
+
+  return true;
 }
 
 if (isMain) {

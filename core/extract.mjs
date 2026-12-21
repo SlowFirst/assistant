@@ -199,7 +199,13 @@ function clamp(value, min, max) {
  *  跑多轮再取并集：小模型单次会漏，两次采样的并集召回明显更稳。
  *  代价是抽取耗时翻倍——它在 done 之后跑，不挡用户。
  */
-export function createLlmExtractor({ provider, timeoutMs = 25000, passes = Number(process.env.ASSISTANT_EXTRACT_PASSES || 2) } = {}) {
+export function createLlmExtractor({
+  provider,
+  // CPU 上跑 3B：一整遍（prompt + 200 来个 token）常常超过 25 秒，超时会导致档案永远抽不到东西
+  timeoutMs = Number(process.env.ASSISTANT_EXTRACT_TIMEOUT_MS || 60000),
+  passes = Number(process.env.ASSISTANT_EXTRACT_PASSES || 2),
+  maxTokens = Number(process.env.ASSISTANT_EXTRACT_MAX_TOKENS || 384),
+} = {}) {
   const rounds = Math.max(1, Math.min(3, Number(passes) || 1));
 
   return async function extract({ userText, assistantText, existing }) {
@@ -211,6 +217,7 @@ export function createLlmExtractor({ provider, timeoutMs = 25000, passes = Numbe
         const raw = await provider.complete(messages, {
           signal: AbortSignal.timeout(timeoutMs),
           json: true,
+          maxTokens,
           temperature: round === 0 ? 0.2 : 0.7,
         });
         results.push(parseFacts(raw, { userText }));
